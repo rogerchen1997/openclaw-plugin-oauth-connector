@@ -1,0 +1,23 @@
+{
+  "id": "oauth-connector",
+  "name": "OAuth 连接管理",
+  "description": "在 Control UI 中查看、绑定和断开 MCP server 的共享 OAuth 账号连接。",
+  "version": "0.1.0",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  },
+  "activation": {
+    "onStartup": true
+  },
+  "controlUi": {
+    "entry": "dist/control-ui/abf5b6173021d23f38d283a304d308ec8341007c71c962c6f0093a03f51ca02d/index.js",
+    "styles": [
+      "dist/control-ui/abf5b6173021d23f38d283a304d308ec8341007c71c962c6f0093a03f51ca02d/index.css"
+    ]
+  },
+  "contracts": {
+    "tools": []
+  }
+}
