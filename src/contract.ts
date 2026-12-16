@@ -2,76 +2,83 @@ import { Type } from "typebox";
 import { defineFeatureContract } from "openclaw/plugin-sdk/feature-contract";
 
 /**
- * Connection states reported by the Gateway MCP OAuth store.
- * - `authorized`            credentials exist and are usable
- * - `requires-authorization` the server needs a (re-)sign-in
- * - `pending-authorization`  a sign-in link was issued but not completed
- * - `unauthenticated`        no shared OAuth sign-in is configured for the server
+ * Connection states for a gog (Google Workspace CLI) account.
+ * - `authorized`   a refresh token is stored and usable
+ * - `needs-setup`  no OAuth client credentials are stored yet
+ * - `not-authorized` credentials exist but this account has no token
  */
-export const ConnectionState = Type.Union([
+export const GogConnectionState = Type.Union([
   Type.Literal("authorized"),
-  Type.Literal("requires-authorization"),
-  Type.Literal("pending-authorization"),
-  Type.Literal("unauthenticated"),
+  Type.Literal("needs-setup"),
+  Type.Literal("not-authorized"),
 ]);
 
-export const ServerConnection = Type.Object({
-  serverName: Type.String({ minLength: 1 }),
-  state: ConnectionState,
+export const GogConnection = Type.Object({
+  email: Type.String({ maxLength: 320 }),
+  state: GogConnectionState,
+  /** Refresh-token presence only. Never the token itself. */
+  tokenStored: Type.Boolean(),
 });
 
-export const LinkResult = Type.Object({
-  status: Type.Union([
-    Type.Literal("redirect"),
-    Type.Literal("authorized"),
-    Type.Literal("expired"),
-  ]),
-  serverName: Type.String({ minLength: 1 }),
-  authorizationUrl: Type.Optional(Type.String({ maxLength: 4096 })),
-  redirectUrl: Type.Optional(Type.String({ maxLength: 4096 })),
-  usesPublicOrigin: Type.Optional(Type.Boolean()),
+export const GogStatus = Type.Object({
+  /** Whether an OAuth client (client_secret.json) is stored for gog. */
+  clientConfigured: Type.Boolean(),
+  connections: Type.Array(GogConnection),
+  /** Services the stored token covers, e.g. ["gmail", "calendar"]. */
+  services: Type.Array(Type.String({ maxLength: 64 })),
+  /** True when the gog MCP server is registered in mcp.servers. */
+  mcpRegistered: Type.Boolean(),
 });
 
 export const contract = defineFeatureContract({
   pluginId: "oauth-connector",
   operations: {
-    /** Read-only: every shared MCP server that exposes a browser sign-in. */
-    connections: {
+    /** Read-only: gog client/credential/account status. */
+    status: {
       kind: "query",
-      description: "List shared MCP server OAuth connection states.",
+      description: "Report gog OAuth client, stored account, and MCP registration status.",
       input: Type.Object({}, { additionalProperties: false }),
-      output: Type.Object({
-        servers: Type.Array(ServerConnection),
-        recheckAfterMs: Type.Optional(Type.Integer({ minimum: 1 })),
-      }),
+      output: GogStatus,
     },
-    /** Write: begin an operator sign-in and return the authorization link. */
+    /** Write: begin a gog sign-in and return the provider authorization URL. */
     start: {
       kind: "action",
-      description: "Start an MCP OAuth sign-in and return the authorization link.",
-      input: Type.Object({ serverName: Type.String({ minLength: 1, maxLength: 200 }) }, { additionalProperties: false }),
-      output: LinkResult,
+      description: "Start a gog Google sign-in and return the authorization URL for the operator to open.",
+      input: Type.Object(
+        { email: Type.String({ minLength: 3, maxLength: 320 }) },
+        { additionalProperties: false },
+      ),
+      output: Type.Object({
+        email: Type.String({ maxLength: 320 }),
+        authorizationUrl: Type.String({ maxLength: 4096 }),
+        /** True when the URL cannot be opened on the Gateway host itself. */
+        remoteStep: Type.Boolean(),
+      }),
     },
-    /** Write: finish an operator sign-in with the pasted provider callback URL. */
+    /** Write: finish a gog sign-in with the pasted provider callback URL. */
     complete: {
       kind: "action",
-      description: "Complete an MCP OAuth sign-in using the provider callback URL.",
+      description: "Finish a gog Google sign-in by exchanging the pasted callback URL for a refresh token.",
       input: Type.Object(
         {
-          serverName: Type.String({ minLength: 1, maxLength: 200 }),
-          callbackUrl: Type.String({ minLength: 1, maxLength: 8192 }),
+          email: Type.String({ minLength: 3, maxLength: 320 }),
+          authUrl: Type.String({ minLength: 1, maxLength: 8192 }),
         },
         { additionalProperties: false },
       ),
-      output: LinkResult,
+      output: Type.Object({
+        email: Type.String({ maxLength: 320 }),
+        authorized: Type.Boolean(),
+        message: Type.String({ maxLength: 2000 }),
+      }),
     },
-    /** Write: clear the stored credentials for one server. */
+    /** Write: remove the stored refresh token for one account. */
     disconnect: {
       kind: "action",
-      description: "Disconnect an MCP server by clearing its stored OAuth credentials.",
-      input: Type.Object({ serverName: Type.String({ minLength: 1, maxLength: 200 }) }, { additionalProperties: false }),
+      description: "Remove the stored gog refresh token for an account.",
+      input: Type.Object({ email: Type.String({ minLength: 3, maxLength: 320 }) }, { additionalProperties: false }),
       output: Type.Object({
-        serverName: Type.String({ minLength: 1 }),
+        email: Type.String({ maxLength: 320 }),
         disconnected: Type.Boolean(),
       }),
     },

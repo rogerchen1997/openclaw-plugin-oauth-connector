@@ -1,217 +1,199 @@
-import { readdirSync, readFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
-import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { defineFeaturePlugin } from "openclaw/plugin-sdk/feature-plugin";
 import { contract } from "./contract.js";
 
-type ConnectionState = "authorized" | "requires-authorization" | "pending-authorization" | "unauthenticated";
+const execFileAsync = promisify(execFile);
 
-type LinkStatus = "redirect" | "authorized" | "expired";
+type GogConnectionState = "authorized" | "needs-setup" | "not-authorized";
 
-type LinkPayload = {
-  status: LinkStatus;
-  serverName: string;
-  authorizationUrl?: string;
-  redirectUrl?: string;
-  usesPublicOrigin?: boolean;
+type GogConnection = { email: string; state: GogConnectionState; tokenStored: boolean };
+
+type GogStatus = {
+  clientConfigured: boolean;
+  connections: GogConnection[];
+  services: string[];
+  mcpRegistered: boolean;
 };
 
-type StatusPayload = {
-  servers: Array<{ serverName: string; state: ConnectionState }>;
-  recheckAfterMs?: number;
-};
+const GOG_BIN = "/home/haoxichen/.local/bin/gog";
+const GOG_TIMEOUT_MS = 30_000;
 
-const CONNECTION_STATES: readonly ConnectionState[] = [
-  "authorized",
-  "requires-authorization",
-  "pending-authorization",
-  "unauthenticated",
-];
+async function runGog(args: string[]): Promise<{ stdout: string; stderr: string }> {
+  try {
+    const result = await execFileAsync(GOG_BIN, args, {
+      timeout: GOG_TIMEOUT_MS,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    return { stdout: String(result.stdout ?? ""), stderr: String(result.stderr ?? "") };
+  } catch (error) {
+    const failure = error as { stdout?: string; stderr?: string; message?: string };
+    return {
+      stdout: String(failure.stdout ?? ""),
+      stderr: String(failure.stderr ?? failure.message ?? ""),
+    };
+  }
+}
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : undefined;
 }
 
-function requireServerName(value: unknown): string {
-  const name = typeof value === "string" ? value.trim() : "";
-  if (!name) throw new Error("A server name is required.");
-  return name;
+function requireEmail(value: unknown): string {
+  const email = typeof value === "string" ? value.trim() : "";
+  if (!email || !email.includes("@")) throw new Error("A valid Google account email is required.");
+  return email;
 }
 
-function asConnectionState(value: unknown): ConnectionState | undefined {
-  return typeof value === "string" && (CONNECTION_STATES as readonly string[]).includes(value)
-    ? (value as ConnectionState)
-    : undefined;
-}
+/** gog auth list --json returns { accounts: [...] }; plain mode prints one per line. */
+function parseAccounts(stdout: string): string[] {
+  const accounts = new Set<string>();
 
-/** Mirrors the Gateway's operator MCP OAuth store key: `<sanitized name>-<sha256 prefix>`. */
-function operatorStoreKey(serverName: string, serverUrl: string): string {
-  const sanitized = serverName.replace(/[^a-zA-Z0-9._-]/g, "_");
-  const digest = createHash("sha256").update(`${serverName}\0${serverUrl}`).digest("hex").slice(0, 16);
-  return `${sanitized}-${digest}`;
-}
-
-type OAuthServer = { serverName: string; url: string };
-
-/**
- * Collect every MCP server that exposes a shared OAuth sign-in.
- *
- * `mcp.authStatus` only walks operator-configured `mcp.servers`, so plugin-declared
- * servers (for example the composio-gmail bundle) are invisible to it. The Gateway
- * resolves plugin declarations through its plugin metadata instead, so the plugin
- * reads those manifests directly and mirrors the same set.
- */
-function collectOAuthServers(apiConfig: unknown): OAuthServer[] {
-  const found = new Map<string, OAuthServer>();
-
-  const config = asRecord(apiConfig);
-  const servers = asRecord(asRecord(config?.mcp)?.servers);
-  for (const [serverName, raw] of Object.entries(servers ?? {})) {
-    const record = asRecord(raw);
-    const url = typeof record?.url === "string" ? record.url : undefined;
-    const auth = record?.auth;
-    const oauth = asRecord(record?.oauth);
-    if (url && (auth === "oauth" || oauth !== undefined)) {
-      found.set(serverName, { serverName, url });
+  const trimmedAll = stdout.trim();
+  if (trimmedAll.startsWith("{")) {
+    const parsed = asRecord(JSON.parse(trimmedAll));
+    const list = Array.isArray(parsed?.accounts) ? parsed.accounts : [];
+    for (const entry of list) {
+      const record = asRecord(entry);
+      const email = record?.email ?? record?.account;
+      if (typeof email === "string" && email.includes("@")) accounts.add(email.trim());
     }
+    if (accounts.size > 0) return [...accounts];
   }
 
-  const extensionsDir = "/home/haoxichen/.openclaw/extensions";
-  if (existsSync(extensionsDir)) {
-    let entries: string[] = [];
-    try {
-      entries = readdirSync(extensionsDir);
-    } catch {
-      entries = [];
-    }
-    for (const entry of entries) {
-      const manifestPath = join(extensionsDir, entry, "openclaw.plugin.json");
-      if (!existsSync(manifestPath)) continue;
-      let manifest: Record<string, unknown> = {};
-      try {
-        manifest = asRecord(JSON.parse(readFileSync(manifestPath, "utf8"))) ?? {};
-      } catch {
+  for (const line of stdout.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith("{")) {
+      const json = asRecord(JSON.parse(trimmed));
+      const candidate = json?.email ?? json?.account;
+      if (typeof candidate === "string" && candidate.includes("@")) {
+        accounts.add(candidate.trim());
         continue;
       }
-      const declared = asRecord(manifest.mcpServers);
-      for (const [serverName, raw] of Object.entries(declared ?? {})) {
-        const record = asRecord(raw);
-        const url = typeof record?.url === "string" ? record.url : undefined;
-        if (!url) continue;
-        if (record?.auth !== "oauth") continue;
-        if (record?.enabled === false) continue;
-        found.set(serverName, { serverName, url });
-      }
     }
+    const match = trimmed.match(/[\w.+-]+@[\w-]+\.[\w.-]+/);
+    if (match) accounts.add(match[0]);
   }
 
-  return [...found.values()];
+  return [...accounts];
 }
 
-/**
- * Read the shared credential store to tell "signed in" from "needs a sign-in".
- * The Gateway keeps these rows in its own SQLite state database; this is a
- * read-only projection of the `credentialState` field.
- */
-function readStoredState(storeKey: string): ConnectionState | undefined {
-  const dbPath = "/home/haoxichen/.openclaw/state/openclaw.sqlite";
-  if (!existsSync(dbPath)) return undefined;
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const { execFileSync } = require("node:child_process") as typeof import("node:child_process");
-    const raw = execFileSync(
-      "sqlite3",
-      [dbPath, `SELECT store_json FROM mcp_oauth_stores WHERE store_key = '${storeKey.replace(/'/g, "''")}';`],
-      { encoding: "utf8", timeout: 5000 },
-    ).trim();
-    if (!raw) return undefined;
-    const record = asRecord(JSON.parse(raw));
-    const state = record?.credentialState;
-    if (state === "authorized" || state === "authorized_pending_reauth") return "authorized";
-    if (state === "pending_authorization") return "pending-authorization";
-    if (state === "uninitialized") return "requires-authorization";
-    return undefined;
-  } catch {
-    return undefined;
+/** Which accounts hold a usable refresh token. */
+function parseTokenHolders(stdout: string): Set<string> {
+  const holders = new Set<string>();
+
+  const trimmedAll = stdout.trim();
+  if (trimmedAll.startsWith("{")) {
+    const parsed = asRecord(JSON.parse(trimmedAll));
+    const list = Array.isArray(parsed?.accounts) ? parsed.accounts : [];
+    for (const entry of list) {
+      const record = asRecord(entry);
+      const email = record?.email ?? record?.account;
+      const hasToken = record?.hasRefreshToken ?? record?.refreshTokenStored ?? record?.authorized;
+      if (typeof email === "string" && email.includes("@") && hasToken !== false) holders.add(email.trim());
+    }
+    if (holders.size > 0 || list.length > 0) return holders;
   }
+
+  for (const line of stdout.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith("{")) {
+      const json = asRecord(JSON.parse(trimmed));
+      const email = json?.email ?? json?.account;
+      const hasToken = json?.hasRefreshToken ?? json?.refreshTokenStored ?? json?.authorized;
+      if (typeof email === "string" && email.includes("@") && hasToken !== false) holders.add(email.trim());
+      continue;
+    }
+    const match = trimmed.match(/[\w.+-]+@[\w-]+\.[\w.-]+/);
+    if (match) holders.add(match[0]);
+  }
+
+  return holders;
 }
 
 export default defineFeaturePlugin({
   contract,
   name: "OAuth 连接管理",
-  description: "在 Control UI 中查看、绑定和断开 MCP server 的共享 OAuth 账号连接。",
+  description: "在 Control UI 中管理 Google Workspace（gog）的 OAuth 授权状态，并绑定为 OpenClaw MCP server。",
   setup(api) {
-    async function callGateway<T>(method: string, params: Record<string, unknown>): Promise<T> {
-      const result = await api.runtime.gateway.request(method, params);
-      return result as T;
-    }
+    async function readStatus(): Promise<GogStatus> {
+      const [credentials, list, services] = await Promise.all([
+        runGog(["auth", "credentials", "list"]),
+        runGog(["auth", "list", "--json"]),
+        runGog(["auth", "services"]),
+      ]);
 
-    function normalizeLink(payload: unknown, serverName: string): LinkPayload {
-      const record = asRecord(payload);
-      const status = record?.status;
-      if (status !== "redirect" && status !== "authorized" && status !== "expired") {
-        throw new Error("The Gateway returned an unexpected sign-in response.");
+      const clientConfigured = !/no oauth client credentials stored|no credentials stored|not configured/i.test(
+        `${credentials.stdout}\n${credentials.stderr}`,
+      );
+
+      const holders = parseTokenHolders(list.stdout);
+      const accounts = parseAccounts(list.stdout);
+
+      const connections: GogConnection[] = [];
+      for (const email of accounts) {
+        const tokenStored = holders.has(email);
+        connections.push({
+          email,
+          tokenStored,
+          state: tokenStored ? "authorized" : "not-authorized",
+        });
       }
+
+      const serviceNames = [...services.stdout.matchAll(/^([a-z][a-z0-9_-]*)\s+/gim)].map((match) => match[1]);
+      const servicesForAccount = holders.size > 0 ? serviceNames.filter((name) => name === "gmail") : [];
+
+      const mcpServers = asRecord(asRecord(api.config?.mcp)?.servers);
+      const mcpRegistered = Boolean(mcpServers && Object.keys(mcpServers).some((key) => /gog|gmail/i.test(key)));
+
       return {
-        status,
-        serverName,
-        authorizationUrl: typeof record?.authorizationUrl === "string" ? record.authorizationUrl : undefined,
-        redirectUrl: typeof record?.redirectUrl === "string" ? record.redirectUrl : undefined,
-        usesPublicOrigin: typeof record?.usesPublicOrigin === "boolean" ? record.usesPublicOrigin : undefined,
+        clientConfigured,
+        connections,
+        services: servicesForAccount,
+        mcpRegistered,
       };
     }
 
     return {
-      async connections(): Promise<StatusPayload> {
-        const servers = collectOAuthServers(api.config);
+      async status(): Promise<GogStatus> {
+        return readStatus();
+      },
 
-        // Operator-configured servers report their own state through the Gateway.
-        let reported = new Map<string, ConnectionState>();
-        try {
-          const payload = await callGateway<StatusPayload>("mcp.authStatus", {});
-          for (const entry of payload?.servers ?? []) {
-            const state = asConnectionState(entry.state);
-            if (state) reported.set(entry.serverName, state);
-          }
-        } catch {
-          // The Gateway may not expose the method on this host; fall back to the store.
+      async start(input): Promise<{ email: string; authorizationUrl: string; remoteStep: boolean }> {
+        const email = requireEmail(input.email);
+        const result = await runGog(["auth", "add", email, "--services", "gmail", "--remote", "--step", "1"]);
+        const combined = `${result.stdout}\n${result.stderr}`;
+        const urlMatch = combined.match(/https:\/\/[^\s"']+/);
+        if (!urlMatch) {
+          throw new Error(
+            `Could not start the Google sign-in. ${combined.trim().slice(0, 400) || "The gog CLI returned no authorization URL."}`,
+          );
         }
-
-        const results: Array<{ serverName: string; state: ConnectionState }> = [];
-        for (const server of servers) {
-          const reportedState = reported.get(server.serverName);
-          if (reportedState) {
-            results.push({ serverName: server.serverName, state: reportedState });
-            continue;
-          }
-          const stored = readStoredState(operatorStoreKey(server.serverName, server.url));
-          results.push({
-            serverName: server.serverName,
-            state: stored ?? "requires-authorization",
-          });
-        }
-
-        return { servers: results };
+        return { email, authorizationUrl: urlMatch[0], remoteStep: true };
       },
 
-      async start(input): Promise<LinkPayload> {
-        const serverName = requireServerName(input.serverName);
-        const payload = await callGateway<unknown>("mcp.authLogin", { serverName });
-        return normalizeLink(payload, serverName);
+      async complete(input): Promise<{ email: string; authorized: boolean; message: string }> {
+        const email = requireEmail(input.email);
+        const authUrl = input.authUrl.trim();
+        if (!authUrl) throw new Error("Paste the complete Google callback URL to finish the sign-in.");
+        const result = await runGog(["auth", "add", email, "--services", "gmail", "--remote", "--step", "2", "--auth-url", authUrl]);
+        const combined = `${result.stdout}\n${result.stderr}`;
+        const failed = /error|invalid|failed|expired/i.test(combined) && !/success|saved|stored|authorized/i.test(combined);
+        return {
+          email,
+          authorized: !failed,
+          message: combined.trim().slice(0, 1500) || "Sign-in completed.",
+        };
       },
 
-      async complete(input): Promise<LinkPayload> {
-        const serverName = requireServerName(input.serverName);
-        const callbackUrl = input.callbackUrl.trim();
-        if (!callbackUrl) throw new Error("Paste the provider callback URL to finish the sign-in.");
-        const payload = await callGateway<unknown>("mcp.authLogin", { serverName, callbackUrl });
-        return normalizeLink(payload, serverName);
-      },
-
-      async disconnect(input): Promise<{ serverName: string; disconnected: boolean }> {
-        const serverName = requireServerName(input.serverName);
-        await callGateway<unknown>("mcp.authLogout", { serverName });
-        return { serverName, disconnected: true };
+      async disconnect(input): Promise<{ email: string; disconnected: boolean }> {
+        const email = requireEmail(input.email);
+        const result = await runGog(["auth", "remove", email]);
+        const combined = `${result.stdout}\n${result.stderr}`;
+        const failed = /\berror\b/i.test(combined);
+        return { email, disconnected: !failed };
       },
     };
   },

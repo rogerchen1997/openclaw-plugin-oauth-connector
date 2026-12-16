@@ -1,7 +1,7 @@
 {
   "id": "oauth-connector",
   "name": "OAuth 连接管理",
-  "description": "在 Control UI 中查看、绑定和断开 MCP server 的共享 OAuth 账号连接。",
+  "description": "在 Control UI 中管理 Google Workspace（gog）的 OAuth 授权状态，并绑定为 OpenClaw MCP server。",
   "version": "0.1.0",
   "configSchema": {
     "type": "object",
@@ -12,9 +12,9 @@
     "onStartup": true
   },
   "controlUi": {
-    "entry": "dist/control-ui/abf5b6173021d23f38d283a304d308ec8341007c71c962c6f0093a03f51ca02d/index.js",
+    "entry": "dist/control-ui/2c656ef5845d981c6c7406a5f2c27b8d1d6ad4e5f485ece5dfcf32dcfdf9bced/index.js",
     "styles": [
-      "dist/control-ui/abf5b6173021d23f38d283a304d308ec8341007c71c962c6f0093a03f51ca02d/index.css"
+      "dist/control-ui/2c656ef5845d981c6c7406a5f2c27b8d1d6ad4e5f485ece5dfcf32dcfdf9bced/index.css"
     ]
   },
   "contracts": {
