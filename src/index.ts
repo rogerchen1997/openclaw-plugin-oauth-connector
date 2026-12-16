@@ -90,10 +90,15 @@ function parseTokenHolders(stdout: string): Set<string> {
     for (const entry of list) {
       const record = asRecord(entry);
       const email = record?.email ?? record?.account;
-      const hasToken = record?.hasRefreshToken ?? record?.refreshTokenStored ?? record?.authorized;
-      if (typeof email === "string" && email.includes("@") && hasToken !== false) holders.add(email.trim());
+      if (typeof email !== "string" || !email.includes("@")) continue;
+      // gog reports the credential kind in `auth` (e.g. "oauth"). An account
+      // listed without one has no usable refresh token.
+      const auth = record?.auth;
+      const hasToken =
+        record?.hasRefreshToken ?? record?.refreshTokenStored ?? (auth === undefined ? true : auth === "oauth");
+      if (hasToken) holders.add(email.trim());
     }
-    if (holders.size > 0 || list.length > 0) return holders;
+    if (list.length > 0) return holders;
   }
 
   for (const line of stdout.split(/\r?\n/)) {
@@ -187,7 +192,6 @@ export default defineFeaturePlugin({
 
       const serviceNames = [...services.stdout.matchAll(/^([a-z][a-z0-9_-]*)\s+/gim)].map((match) => match[1]);
       const servicesForAccount = holders.size > 0 ? serviceNames.filter((name) => name === "gmail") : [];
-
       const mcpServers = asRecord(asRecord(api.config?.mcp)?.servers);
       const mcpRegistered = Boolean(mcpServers && Object.keys(mcpServers).some((key) => /gog|gmail/i.test(key)));
 
