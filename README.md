@@ -36,7 +36,7 @@ Google 把回调地址固定注册为 `http://localhost:<port>`。在手机或�
 
 ```bash
 openclaw mcp set gog-gmail '{
-  "command": "/home/haoxichen/.local/bin/gog",
+  "command": "gog",
   "args": ["mcp", "--allow-tool", "gmail.*", "--gmail-no-send"]
 }'
 ```

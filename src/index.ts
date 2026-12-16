@@ -16,12 +16,28 @@ type GogStatus = {
   mcpRegistered: boolean;
 };
 
-const GOG_BIN = "/home/haoxichen/.local/bin/gog";
 const GOG_TIMEOUT_MS = 30_000;
+const GOG_BIN_NAME = "gog";
 
-async function runGog(args: string[]): Promise<{ stdout: string; stderr: string }> {
+/**
+ * Resolve the gog executable without baking in any machine-specific path.
+ * Prefer the configured value, then whatever is on PATH.
+ */
+async function resolveGogBin(configured?: unknown): Promise<string> {
+  if (typeof configured === "string" && configured.trim()) return configured.trim();
   try {
-    const result = await execFileAsync(GOG_BIN, args, {
+    const found = await execFileAsync("which", [GOG_BIN_NAME], { timeout: 5_000 });
+    const path = String(found.stdout ?? "").trim();
+    if (path) return path;
+  } catch {
+    // fall through to the bare command name so execFile reports a clear error
+  }
+  return GOG_BIN_NAME;
+}
+
+async function runGog(args: string[], bin?: unknown): Promise<{ stdout: string; stderr: string }> {
+  try {
+    const result = await execFileAsync(await resolveGogBin(bin), args, {
       timeout: GOG_TIMEOUT_MS,
       maxBuffer: 4 * 1024 * 1024,
     });
@@ -166,11 +182,13 @@ export default defineFeaturePlugin({
   name: "OAuth 连接管理",
   description: "在 Control UI 中管理 Google Workspace（gog）的 OAuth 授权状态，并绑定为 OpenClaw MCP server。",
   setup(api) {
+    const gogBin = asRecord(api.pluginConfig)?.gogBinPath;
+
     async function readStatus(): Promise<GogStatus> {
       const [credentials, list, services] = await Promise.all([
-        runGog(["auth", "credentials", "list"]),
-        runGog(["auth", "list", "--json"]),
-        runGog(["auth", "services"]),
+        runGog(["auth", "credentials", "list"], gogBin),
+        runGog(["auth", "list", "--json"], gogBin),
+        runGog(["auth", "services"], gogBin),
       ]);
 
       const clientConfigured = !/no oauth client credentials stored|no credentials stored|not configured/i.test(
@@ -210,7 +228,7 @@ export default defineFeaturePlugin({
 
       async "setup-guide"(input): Promise<{ email: string; guide: string }> {
         const email = requireEmail(input.email);
-        const result = await runGog(["auth", "setup", email]);
+        const result = await runGog(["auth", "setup", email], gogBin);
         const combined = `${result.stdout}\n${result.stderr}`.trim();
         return {
           email,
@@ -220,7 +238,7 @@ export default defineFeaturePlugin({
 
       async start(input): Promise<{ email: string; authorizationUrl: string; remoteStep: boolean }> {
         const email = requireEmail(input.email);
-        const result = await runGog(["auth", "add", email, "--services", "gmail", "--remote", "--step", "1"]);
+        const result = await runGog(["auth", "add", email, "--services", "gmail", "--remote", "--step", "1"], gogBin);
         const combined = `${result.stdout}\n${result.stderr}`;
         const urlMatch = combined.match(/https:\/\/[^\s"']+/);
         if (!urlMatch) {
@@ -235,7 +253,7 @@ export default defineFeaturePlugin({
         const email = requireEmail(input.email);
         const authUrl = input.authUrl.trim();
         if (!authUrl) throw new Error("Paste the complete Google callback URL to finish the sign-in.");
-        const result = await runGog(["auth", "add", email, "--services", "gmail", "--remote", "--step", "2", "--auth-url", authUrl]);
+        const result = await runGog(["auth", "add", email, "--services", "gmail", "--remote", "--step", "2", "--auth-url", authUrl], gogBin);
         const combined = `${result.stdout}\n${result.stderr}`;
         const failed = /error|invalid|failed|expired/i.test(combined) && !/success|saved|stored|authorized/i.test(combined);
         return {
@@ -247,7 +265,7 @@ export default defineFeaturePlugin({
 
       async disconnect(input): Promise<{ email: string; disconnected: boolean }> {
         const email = requireEmail(input.email);
-        const result = await runGog(["auth", "remove", email]);
+        const result = await runGog(["auth", "remove", email], gogBin);
         const combined = `${result.stdout}\n${result.stderr}`;
         const failed = /\berror\b/i.test(combined);
         return { email, disconnected: !failed };
