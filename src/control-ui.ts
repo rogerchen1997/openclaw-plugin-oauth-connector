@@ -53,6 +53,29 @@ export default defineControlUiPlugin({
         connectButton.textContent = "连接";
         form.append(emailInput, connectButton);
 
+        const guideBox = document.createElement("details");
+        guideBox.className = "oauth-connector-guide";
+        const guideSummary = document.createElement("summary");
+        guideSummary.textContent = "还没有 OAuth 客户端？点这里看设置步骤";
+        const guideBody = document.createElement("pre");
+        guideBody.className = "oauth-connector-raw";
+        guideBox.append(guideSummary, guideBody);
+        guideBox.addEventListener("toggle", async () => {
+          if (!guideBox.open || guideBody.textContent) return;
+          const email = emailInput.value.trim();
+          if (!email) {
+            guideBody.textContent = "请先在上方填写 Google 账号邮箱。";
+            return;
+          }
+          guideBody.textContent = "正在获取设置步骤…";
+          try {
+            const guide = await feature.invoke("setup-guide", { email });
+            guideBody.textContent = guide.guide;
+          } catch (error) {
+            guideBody.textContent = `获取失败：${String(error)}`;
+          }
+        });
+
         const list = document.createElement("div");
         list.className = "oauth-connector-list";
 
@@ -234,7 +257,7 @@ export default defineControlUiPlugin({
 
         connectButton.onclick = () => void openFlow();
 
-        section.append(heading, intro, form, list, flow, status);
+        section.append(heading, intro, form, guideBox, list, flow, status);
         container.append(section);
         void render();
 

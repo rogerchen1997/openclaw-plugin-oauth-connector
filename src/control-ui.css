@@ -23,3 +23,6 @@
 .oauth-connector-empty { margin: 0; opacity: .7; }
 .oauth-connector-form { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .oauth-connector-form input[type="email"] { flex: 1 1 240px; padding: 9px 10px; border-radius: 6px; background: var(--bg); color: var(--text); border: 1px solid var(--border); font: inherit; }
+.oauth-connector-guide { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+.oauth-connector-guide summary { cursor: pointer; opacity: .85; }
+.oauth-connector-guide pre { margin: 10px 0 0; white-space: pre-wrap; }

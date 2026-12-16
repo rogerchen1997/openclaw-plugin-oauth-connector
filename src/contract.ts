@@ -40,6 +40,19 @@ export const contract = defineFeatureContract({
       input: Type.Object({}, { additionalProperties: false }),
       output: GogStatus,
     },
+    /** Read-only: the Google Cloud setup guide for a missing OAuth client. */
+    "setup-guide": {
+      kind: "query",
+      description: "Get the Google Cloud Console steps needed to create an OAuth client.",
+      input: Type.Object(
+        { email: Type.String({ minLength: 3, maxLength: 320 }) },
+        { additionalProperties: false },
+      ),
+      output: Type.Object({
+        email: Type.String({ maxLength: 320 }),
+        guide: Type.String({ maxLength: 12000 }),
+      }),
+    },
     /** Write: begin a gog sign-in and return the provider authorization URL. */
     start: {
       kind: "action",

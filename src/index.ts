@@ -113,6 +113,49 @@ function parseTokenHolders(stdout: string): Set<string> {
   return holders;
 }
 
+/**
+ * `gog auth setup` prints tab-separated `key<TAB>value` lines. Turn them into a
+ * numbered checklist, and add the Cloud Console detail the CLI leaves out.
+ */
+function formatSetupGuide(raw: string, email: string): string {
+  const steps: string[] = [];
+  const facts: string[] = [];
+
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const match = trimmed.match(/^([a-z0-9_]+)\t+(.*)$/i);
+    if (!match) {
+      if (/^next_\d+$/i.test(trimmed.split(/\s+/)[0] ?? "")) steps.push(trimmed.replace(/^next_\d+\s*/i, ""));
+      continue;
+    }
+    const key = match[1];
+    const value = match[2].trim();
+    if (/^next_/i.test(key)) steps.push(value);
+    else if (key === "services" || key === "apis") facts.push(`${key}: ${value}`);
+  }
+
+  const checklist = [
+    "在 Google Cloud Console 新建或选中一个项目",
+    "APIs & Services → Library → 启用 Gmail API（以及你需要的其它 API）",
+    "APIs & Services → OAuth consent screen → External → 填写 App 名称与邮箱",
+    "把你的 Google 账号加入 Test users（应用处于 Testing 时否则会被拒）",
+    "Credentials → Create Credentials → OAuth client ID → Application type 选 Desktop app",
+    "下载 client_secret.json 并放到这台机器上",
+    `执行 gog auth credentials set /path/to/client_secret.json`,
+    `执行 gog auth add ${email} --services gmail`,
+    "回到本页，填写邮箱并点「连接」",
+  ];
+
+  const parts: string[] = [];
+  if (facts.length > 0) parts.push(facts.join("\n"), "");
+  if (steps.length > 0) {
+    parts.push(steps.map((step, index) => `${index + 1}. ${step}`).join("\n"), "");
+  }
+  parts.push("如果上面缺少细节，按以下顺序在控制台操作：", checklist.map((step, index) => `${index + 1}. ${step}`).join("\n"));
+  return parts.join("\n");
+}
+
 export default defineFeaturePlugin({
   contract,
   name: "OAuth 连接管理",
@@ -159,6 +202,16 @@ export default defineFeaturePlugin({
     return {
       async status(): Promise<GogStatus> {
         return readStatus();
+      },
+
+      async "setup-guide"(input): Promise<{ email: string; guide: string }> {
+        const email = requireEmail(input.email);
+        const result = await runGog(["auth", "setup", email]);
+        const combined = `${result.stdout}\n${result.stderr}`.trim();
+        return {
+          email,
+          guide: formatSetupGuide(combined, email),
+        };
       },
 
       async start(input): Promise<{ email: string; authorizationUrl: string; remoteStep: boolean }> {
