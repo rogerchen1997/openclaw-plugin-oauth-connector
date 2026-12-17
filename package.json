@@ -1,10 +1,10 @@
 {
   "name": "oauth-connector",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "private": true,
   "scripts": {
-    "build": "tsc -p tsconfig.json && openclaw plugins build",
+    "build": "tsc -p tsconfig.json && openclaw plugins build && node scripts/clean-stale-bundles.mjs",
     "validate": "openclaw plugins validate --json",
     "pack": "openclaw plugins pack --json",
     "test": "tsc -p tsconfig.json && node --test test/*.test.ts"

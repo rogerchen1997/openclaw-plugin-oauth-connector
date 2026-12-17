@@ -2,7 +2,7 @@
   "id": "oauth-connector",
   "name": "OAuth 连接管理",
   "description": "在 Control UI 中管理 Google Workspace（gog）的 OAuth 授权状态，并绑定为 OpenClaw MCP server。",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "configSchema": {
     "type": "object",
     "additionalProperties": false,

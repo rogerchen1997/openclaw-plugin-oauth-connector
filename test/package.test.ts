@@ -113,6 +113,21 @@ describe("package metadata", () => {
     assert.equal(tools.length, 0, "the plugin is intentionally UI-only");
   });
 
+
+  test("only one control-ui bundle is shipped (stale ones are cleaned)", () => {
+    const manifest = JSON.parse(readFileSync(join(root, "openclaw.plugin.json"), "utf8"));
+    const entry = manifest.controlUi?.entry ?? "";
+    const keep = entry.split("/")[2];
+    const dir = join(root, "dist", "control-ui");
+    const bundles = existsSync(dir) ? readdirSync(dir) : [];
+    assert.deepEqual(bundles, [keep], "stale control-ui bundles inflate the package");
+  });
+
+  test("the build script cleans stale control-ui bundles", () => {
+    const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    assert.match(pkg.scripts?.build ?? "", /clean-stale-bundles/);
+  });
+
   test("npm test is wired up", () => {
     const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
     assert.match(pkg.scripts?.test ?? "", /node --test/);
