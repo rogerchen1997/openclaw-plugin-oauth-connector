@@ -12,10 +12,13 @@
     "onStartup": true
   },
   "controlUi": {
-    "entry": "dist/control-ui/8a996f5c84a3a7db490bc1a7f55f182c6f35352afee44ab61485ae9d837d9665/index.js",
+    "entry": "dist/control-ui/5390dbcb22dc931ea8cd1a5adbd99aeb08b4bc8a1af52cf32940f43015a1fe58/index.js",
     "styles": [
-      "dist/control-ui/8a996f5c84a3a7db490bc1a7f55f182c6f35352afee44ab61485ae9d837d9665/index.css"
+      "dist/control-ui/5390dbcb22dc931ea8cd1a5adbd99aeb08b4bc8a1af52cf32940f43015a1fe58/index.css"
     ]
+  },
+  "reload": {
+    "turnHandover": true
   },
   "contracts": {
     "tools": []

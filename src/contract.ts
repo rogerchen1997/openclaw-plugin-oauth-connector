@@ -24,10 +24,14 @@ export const GogStatus = Type.Object({
   /** Whether an OAuth client (client_secret.json) is stored for gog. */
   clientConfigured: Type.Boolean(),
   connections: Type.Array(GogConnection),
-  /** Services the stored token covers, e.g. ["gmail", "calendar"]. */
+  /** Services the stored token covers, e.g. ["gmail"]. */
   services: Type.Array(Type.String({ maxLength: 64 })),
   /** True when the gog MCP server is registered in mcp.servers. */
   mcpRegistered: Type.Boolean(),
+  /** Whether the gog CLI was found and is runnable. */
+  gogAvailable: Type.Boolean(),
+  /** Actionable hints when something is missing or unreadable. */
+  diagnostics: Type.Array(Type.String({ maxLength: 1000 })),
 });
 
 export const contract = defineFeatureContract({
@@ -66,6 +70,12 @@ export const contract = defineFeatureContract({
         authorizationUrl: Type.String({ maxLength: 4096 }),
         /** True when the URL cannot be opened on the Gateway host itself. */
         remoteStep: Type.Boolean(),
+        /** `redirect` = a link was issued; `authorized` = already connected; `expired` = retry. */
+        status: Type.Union([
+          Type.Literal("redirect"),
+          Type.Literal("authorized"),
+          Type.Literal("expired"),
+        ]),
       }),
     },
     /** Write: finish a gog sign-in with the pasted provider callback URL. */

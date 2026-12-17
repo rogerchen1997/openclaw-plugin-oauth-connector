@@ -1,0 +1,131 @@
+import { test, describe } from "node:test";
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+const root = fileURLToPath(new URL("..", import.meta.url));
+
+const SECRET_PATTERNS: Array<{ rule: RegExp; label: string }> = [
+  { rule: /\/home\/[a-z0-9_-]+\//i, label: "machine-specific home path" },
+  { rule: /GOCSPX-/, label: "Google OAuth client secret" },
+  { rule: /\bclh_[A-Za-z0-9]{10,}/, label: "ClawHub token" },
+  { rule: /\bghp_[A-Za-z0-9]{20,}/, label: "GitHub token" },
+  { rule: /\bsk-[A-Za-z0-9]{20,}/, label: "provider API key" },
+  // A personal mailbox. The `your@gmail.com` input placeholder is excluded
+  // by matching the whole address and rejecting the placeholder explicitly.
+  {
+    rule: /\b(?!(?:your|test|example|user)@)[A-Za-z0-9._%+-]+@gmail\.com\b/i,
+    label: "personal mailbox",
+  },
+  { rule: /192\.168\.\d+\.\d+/, label: "LAN address" },
+];
+
+function sourceFiles(): string[] {
+  const files: string[] = [];
+  // The test files themselves contain the patterns they look for.
+  for (const dir of ["src", "dist"]) {
+    const base = join(root, dir);
+    if (!existsSync(base)) continue;
+    const walk = (current: string) => {
+      for (const entry of readdirSync(current, { withFileTypes: true })) {
+        const full = join(current, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (/\.(ts|js|json|css|md)$/.test(entry.name)) files.push(full);
+      }
+    };
+    walk(base);
+  }
+  return files;
+}
+
+describe("no secrets or machine-specific paths in published files", () => {
+  test("source, build output and docs contain no secrets or home paths", () => {
+    const offenders: string[] = [];
+    for (const file of sourceFiles()) {
+      const text = readFileSync(file, "utf8");
+      for (const { rule, label } of SECRET_PATTERNS) {
+        if (rule.test(text)) offenders.push(`${file.replace(root, "")} :: ${label}`);
+      }
+    }
+    assert.deepEqual(offenders, [], `found leaks:\n${offenders.join("\n")}`);
+  });
+
+  test("the gog executable is resolved from PATH, not a hardcoded path", () => {
+    const text = readFileSync(join(root, "src/index.ts"), "utf8");
+    assert.ok(!text.includes("/home/"), "src/index.ts must not contain a home path");
+    assert.match(text, /which/, "src/index.ts should resolve gog via PATH lookup");
+  });
+});
+
+describe("package metadata", () => {
+  test("package name matches the plugin id (ClawHub requires it)", () => {
+    const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    const manifest = JSON.parse(readFileSync(join(root, "openclaw.plugin.json"), "utf8"));
+    assert.equal(pkg.name, manifest.id);
+  });
+
+  test("package and manifest versions agree", () => {
+    const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    const manifest = JSON.parse(readFileSync(join(root, "openclaw.plugin.json"), "utf8"));
+    assert.equal(pkg.version, manifest.version);
+  });
+
+  test("the manifest declares the runtime entry and control UI bundle", () => {
+    const manifest = JSON.parse(readFileSync(join(root, "openclaw.plugin.json"), "utf8"));
+    assert.ok(manifest.activation?.onStartup, "manifest should activate on startup");
+    assert.ok(manifest.controlUi?.entry, "manifest should declare a controlUi entry");
+    assert.ok(existsSync(join(root, manifest.controlUi.entry)), "controlUi entry file must exist");
+  });
+
+  test("the manifest declares a reload turn handover (no per-turn state)", () => {
+    const manifest = JSON.parse(readFileSync(join(root, "openclaw.plugin.json"), "utf8"));
+    assert.ok(manifest.reload?.turnHandover, "manifest should declare reload.turnHandover");
+  });
+
+  test("defineFeaturePlugin cannot express reload, so the field must survive a rebuild", async () => {
+    // `defineFeaturePlugin` has no `reload` option, so `plugins build` only
+    // preserves this field if it is already in the manifest. Rebuild and assert.
+    const manifestPath = join(root, "openclaw.plugin.json");
+    const before = readFileSync(manifestPath, "utf8");
+    try {
+      await execFileAsync("openclaw", ["plugins", "build", "--entry", "./dist/index.js"], { cwd: root });
+      const after = JSON.parse(readFileSync(manifestPath, "utf8"));
+      assert.equal(after.reload?.turnHandover, true, "plugins build must not drop reload.turnHandover");
+    } finally {
+      // restore whatever the build produced; the field must be present either way
+      const restored = JSON.parse(readFileSync(manifestPath, "utf8"));
+      if (!restored.reload?.turnHandover) {
+        const original = JSON.parse(before);
+        original.reload = { turnHandover: true };
+        json.dump(original, open(manifestPath, "w", encoding="utf-8"), ensure_ascii=False, indent=2);
+        open(manifestPath, "a", encoding="utf-8").write("\n");
+      }
+    }
+  });
+
+  test("the plugin exposes no agent tools (UI-only on purpose)", () => {
+    const manifest = JSON.parse(readFileSync(join(root, "openclaw.plugin.json"), "utf8"));
+    const tools = manifest.contracts?.tools ?? [];
+    assert.equal(tools.length, 0, "the plugin is intentionally UI-only");
+  });
+
+  test("npm test is wired up", () => {
+    const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    assert.match(pkg.scripts?.test ?? "", /node --test/);
+  });
+});
+
+describe("built output is current", () => {
+  test("the built entry exports a default plugin definition", async () => {
+    const { stdout } = await execFileAsync(
+      "node",
+      ["-e", "import('./dist/index.js').then((m) => process.stdout.write(typeof m.default))"],
+      { cwd: root },
+    );
+    assert.equal(stdout.trim(), "object");
+  });
+});

@@ -44,6 +44,21 @@ openclaw mcp set gog-gmail '{
 提供 `gmail_search`、`gmail_get_message`、`gmail_get_thread`、`gmail_get_draft`、
 `gmail_list_drafts`、`gmail_list_labels` 六个工具。
 
+## 测试
+
+```bash
+npm test
+```
+
+覆盖三类：
+
+- **纯函数**（`src/core.ts`）：gog 输出解析、授权引导格式化、shell 环境变量解析
+- **行为**（`test/plugin.test.ts`）：用假的 gog CLI 驱动完整流程（授权、绑定、断开、诊断）
+- **发布守卫**（`test/package.test.ts`）：包名与插件 id 一致、无凭据/个人路径泄漏、manifest 字段完整
+
+依赖注入：插件的 `createHandlers(api, deps)` 接受可替换的 `deps`（exec / fs / env / home），
+测试因此不需要真的调用 gog，也不需要改宿主环境。
+
 ## 安全
 
 - 状态读取需要 `operator.read`

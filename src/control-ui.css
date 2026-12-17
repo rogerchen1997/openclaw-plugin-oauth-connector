@@ -26,3 +26,6 @@
 .oauth-connector-guide { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
 .oauth-connector-guide summary { cursor: pointer; opacity: .85; }
 .oauth-connector-guide pre { margin: 10px 0 0; white-space: pre-wrap; }
+.oauth-connector-form select { flex: 1 1 240px; padding: 9px 10px; border-radius: 6px; background: var(--bg); color: var(--text); border: 1px solid var(--border); font: inherit; }
+.oauth-connector-diagnostics { display: grid; gap: 6px; }
+.oauth-connector-diagnostic { margin: 0; padding: 10px 12px; border-radius: 8px; font-size: .86rem; border: 1px solid var(--line); background: rgba(210,153,34,.08); color: var(--text); }
