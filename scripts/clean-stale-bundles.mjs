@@ -1,10 +1,19 @@
 // `openclaw plugins build` writes a new content-hashed control-ui bundle on
 // every build but never removes the previous ones, so they pile up and inflate
 // the published package. Keep only the bundle the manifest points at.
+//
+// Usage: node scripts/clean-stale-bundles.mjs [--dir <path>]
 import { readFileSync, readdirSync, rmSync, existsSync, copyFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
-const root = new URL("..", import.meta.url).pathname;
+const args = process.argv.slice(2);
+const dirIndex = args.indexOf("--dir");
+const root = resolve(
+  dirIndex >= 0 && args[dirIndex + 1]
+    ? args[dirIndex + 1]
+    : new URL("..", import.meta.url).pathname,
+);
+
 const manifest = JSON.parse(readFileSync(join(root, "openclaw.plugin.json"), "utf8"));
 const entry = manifest?.controlUi?.entry;
 if (!entry) process.exit(0);
