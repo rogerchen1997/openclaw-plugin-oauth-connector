@@ -1,6 +1,8 @@
 assets/icon.svg is the Gmail logo, obtained from the Composio-hosted copy at
 https://logos.composio.dev/api/gmail and redistributed here as the plugin's
-navigation and panel icon.
+navigation and panel icon. assets/icon.png is a 512x512 raster rendering of
+that same logo, used as the plugin's portable icon (assets/icon.png) for
+registry listings.
 
 Gmail is a trademark of Google LLC. The MIT license in LICENSE covers this
 plugin's own manifests, source code and documentation — it does not grant any

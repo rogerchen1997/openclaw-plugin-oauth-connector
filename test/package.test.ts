@@ -191,6 +191,44 @@ describe("the plugin icon", () => {
     );
   });
 
+  /**
+   * The registry listing renders `assets/icon.png` (the host's portable icon
+   * path), NOT the manifest SVG. Without this PNG the ClawHub listing shows a
+   * generic plug glyph.
+   */
+  test("the portable PNG icon exists and is a real PNG with alpha", () => {
+    const pngPath = join(root, "assets", "icon.png");
+    assert.ok(existsSync(pngPath), "assets/icon.png must exist for the registry listing");
+
+    const png = readFileSync(pngPath);
+    assert.deepEqual(
+      [...png.subarray(0, 8)],
+      [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+      "assets/icon.png must start with the PNG signature",
+    );
+    // IHDR width/height are big-endian uint32 at offsets 16 and 20.
+    const width = png.readUInt32BE(16);
+    const height = png.readUInt32BE(20);
+    assert.ok(width >= 256 && height >= 256, `the icon must be at least 256x256, got ${width}x${height}`);
+    // Colour type 6 = RGBA. Transparency matters: the listing renders on dark.
+    assert.equal(png[25], 6, "assets/icon.png must be RGBA so it works on dark backgrounds");
+  });
+
+  test("the manifest declares an accurate category", () => {
+    const manifest = JSON.parse(readFileSync(join(root, "openclaw.plugin.json"), "utf8"));
+    const categories = manifest.categories ?? [];
+    assert.ok(categories.length > 0, "the manifest must declare at least one category");
+    assert.ok(
+      categories.includes("integrations"),
+      "the primary category should be 'integrations' for a Google Workspace connector",
+    );
+    // The registry renders these as hashtags next to the listing title.
+    assert.ok(
+      !categories.includes("security"),
+      "'security' was the wrong category for an OAuth/connectivity plugin",
+    );
+  });
+
   test("the icon is published in the package", () => {
     const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
     assert.ok(
