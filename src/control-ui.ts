@@ -79,7 +79,9 @@ export default defineControlUiPlugin({
       id: "gmail-connection",
       label: "Gmail Connection",
       page: { id: "gmail-connection" },
-      icon: "plug",
+      // Fallback only: the manifest's controlUi.navigationIcon (the Gmail SVG)
+      // takes precedence wherever the host can render manifest artwork.
+      icon: "mail",
     });
 
     host.ui.registerPage({

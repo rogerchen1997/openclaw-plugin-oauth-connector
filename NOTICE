@@ -1,0 +1,12 @@
+assets/icon.svg is the Gmail logo, obtained from the Composio-hosted copy at
+https://logos.composio.dev/api/gmail and redistributed here as the plugin's
+navigation and panel icon.
+
+Gmail is a trademark of Google LLC. The MIT license in LICENSE covers this
+plugin's own manifests, source code and documentation — it does not grant any
+right to the Gmail logo or Google's other trademarks, and no endorsement by
+Google LLC is claimed or implied.
+
+This plugin is an independent tool that manages a user's own Google OAuth
+authorization for Gmail through the `gog` CLI. It is not affiliated with,
+endorsed by, or sponsored by Google LLC.

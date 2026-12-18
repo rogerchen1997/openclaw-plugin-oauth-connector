@@ -27,17 +27,22 @@ const SECRET_PATTERNS: Array<{ rule: RegExp; label: string }> = [
 function sourceFiles(): string[] {
   const files: string[] = [];
   // The test files themselves contain the patterns they look for.
-  for (const dir of ["src", "dist"]) {
+  for (const dir of ["src", "dist", "assets"]) {
     const base = join(root, dir);
     if (!existsSync(base)) continue;
     const walk = (current: string) => {
       for (const entry of readdirSync(current, { withFileTypes: true })) {
         const full = join(current, entry.name);
         if (entry.isDirectory()) walk(full);
-        else if (/\.(ts|js|json|css|md)$/.test(entry.name)) files.push(full);
+        else if (/\.(ts|js|json|css|md|svg)$/.test(entry.name)) files.push(full);
       }
     };
     walk(base);
+  }
+  // Root-level published documents (README.md, NOTICE).
+  for (const name of ["README.md", "NOTICE"]) {
+    const full = join(root, name);
+    if (existsSync(full)) files.push(full);
   }
   return files;
 }
@@ -145,6 +150,59 @@ describe("built output is current", () => {
       { cwd: root },
     );
     assert.equal(stdout.trim(), "object");
+  });
+});
+
+describe("the plugin icon", () => {
+  /** Mirrors the host's own SVG validation (normalizeSessionIconValue). */
+  const MAX_ICON_BYTES = 16384;
+
+  function isSelfContainedSvg(text: string): boolean {
+    return (
+      !text.includes("\0") &&
+      !/<!doctype|<!entity/iu.test(text) &&
+      !/<\s*(?:script|foreignObject|image|use|iframe)\b/iu.test(text) &&
+      !/\b(?:href|xlink:href|src)\s*=/iu.test(text) &&
+      /^\s*<svg\b/iu.test(text) &&
+      /<\/svg>\s*$/iu.test(text)
+    );
+  }
+
+  test("the manifest declares the icon for both navigation and panels", () => {
+    const manifest = JSON.parse(readFileSync(join(root, "openclaw.plugin.json"), "utf8"));
+    assert.equal(manifest.controlUi?.navigationIcon, "assets/icon.svg");
+    assert.equal(manifest.controlUi?.panelIcon, "assets/icon.svg");
+  });
+
+  test("the declared icon file exists and is a self-contained SVG", () => {
+    const manifest = JSON.parse(readFileSync(join(root, "openclaw.plugin.json"), "utf8"));
+    const iconPath = join(root, manifest.controlUi.navigationIcon);
+    assert.ok(existsSync(iconPath), "the declared navigationIcon must exist");
+
+    const svg = readFileSync(iconPath, "utf8").trim();
+    assert.ok(svg.startsWith("<"), "the icon must be inline SVG markup");
+    assert.ok(
+      isSelfContainedSvg(svg),
+      "the icon must be self-contained: no <script>/<image>/<use> and no href/src attributes",
+    );
+    assert.ok(
+      Buffer.byteLength(svg) <= MAX_ICON_BYTES,
+      `the icon must be at most ${MAX_ICON_BYTES} bytes`,
+    );
+  });
+
+  test("the icon is published in the package", () => {
+    const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    assert.ok(
+      (pkg.files ?? []).includes("assets"),
+      "package.json files must include assets so the icon ships",
+    );
+  });
+
+  test("the Gmail trademark is attributed", () => {
+    const notice = readFileSync(join(root, "NOTICE"), "utf8");
+    assert.match(notice, /trademark of Google LLC/);
+    assert.match(notice, /no endorsement/i);
   });
 });
 

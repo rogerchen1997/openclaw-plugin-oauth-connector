@@ -31,6 +31,13 @@ cp "$SRC/package.json" "$DEST/package.json"
 rm -rf "$DEST/src"
 cp -r "$SRC/src" "$DEST/src"
 
+# The manifest declares assets/icon.svg for the navigation and panel icons.
+rm -rf "$DEST/assets"
+cp -r "$SRC/assets" "$DEST/assets"
+
+# The NOTICE carries the Gmail trademark attribution.
+cp "$SRC/NOTICE" "$DEST/NOTICE"
+
 # dist is content-hashed: replace wholesale so stale bundles cannot linger
 rm -rf "$DEST/dist"
 cp -r "$SRC/dist" "$DEST/dist"

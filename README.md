@@ -45,6 +45,8 @@ To sync existing `dist/` without rebuilding: `./scripts/sync-runtime.sh --no-bui
 - Paste the browser callback URL to finish — **no public hostname required**
 - Disconnect (deletes the locally stored refresh token)
 - Points at the exact command to run when something is missing
+- The Gmail logo (`assets/icon.svg`) is used for the sidebar entry and the
+  side-panel tab — see [NOTICE](NOTICE) for the trademark attribution
 
 ## Why the callback URL has to be pasted back
 

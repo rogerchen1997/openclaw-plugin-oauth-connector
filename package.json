@@ -1,6 +1,6 @@
 {
   "name": "oauth-connector",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "type": "module",
   "private": true,
   "scripts": {
@@ -11,8 +11,10 @@
   },
   "files": [
     "dist",
+    "assets",
     "openclaw.plugin.json",
-    "README.md"
+    "README.md",
+    "NOTICE"
   ],
   "peerDependencies": {
     "openclaw": ">=2026.12.12"
