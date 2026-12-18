@@ -3,6 +3,26 @@
 在 OpenClaw 的 Control UI 里管理 Google Workspace（通过 `gog` CLI）的 OAuth 授权，
 并查看它是否已注册为 OpenClaw 的 MCP server。
 
+## 开发目录已迁移（2026-12-18）
+
+源码目录现在是 **`~/.openclaw/workspace-coding-agent/oauth-connector/`**（本目录）。
+
+Gateway 仍然从 `~/.openclaw/extensions/oauth-connector/` 加载全局插件，所以那一边
+保留一份**薄壳**（`openclaw.plugin.json` + `package.json` + `README.md` + `dist/`）。
+
+改完代码后必须把构建产物同步过去，否则 Gateway 跑的还是旧代码：
+
+```bash
+npm run build          # tsc + plugins build + 清理陈旧 bundle
+./scripts/sync-runtime.sh   # 构建 + 同步到 ~/.openclaw/extensions/oauth-connector/
+openclaw plugins reload oauth-connector
+```
+
+只改运行时产物、不想重新构建时用 `./scripts/sync-runtime.sh --no-build`。
+
+> 注意：`openclaw plugins reload` 在 Gateway 运行时可用；`openclaw mcp probe/doctor`
+> 这类命令需要**离线独占** state ownership，Gateway 运行时会被拒（E-087/E-088）。
+
 ## 为什么不用 composio
 
 `gog`（Google Workspace CLI）直接对接 Google API：
