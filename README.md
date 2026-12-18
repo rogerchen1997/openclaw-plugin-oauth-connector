@@ -125,5 +125,33 @@ gog and never modify the host environment.
 ## Install
 
 ```bash
-openclaw plugins install <publisher>/oauth-connector
+openclaw plugins install @rogerchen1997/oauth-connector --accept-capabilities
 ```
+
+Use the `@owner/name` form — the bare `oauth-connector@latest` spec does not
+resolve on the ClawHub registry.
+
+## Publishing a new version
+
+```bash
+npm run build
+npm pack                                   # ClawPack artifact (npm pack, NOT `openclaw plugins pack`)
+clawhub package publish ./oauth-connector-<version>.tgz \
+  --family code-plugin \
+  --version <version> \
+  --tags latest \
+  --source-repo rogerchen1997/openclaw-plugin-oauth-connector \
+  --source-commit $(git rev-parse HEAD) \
+  --changelog "<changelog>"
+```
+
+Three things to know:
+
+1. **Use `npm pack`.** `openclaw plugins pack` rewrites `package.json` and
+   drops `dist/core.js`, `dist/contract.js`, `dist/control-ui.js` and
+   `README.md` from the artifact.
+2. **The publish is asynchronous.** The CLI prints `OK. Published` while the
+   release is still `pending`; it takes a few minutes to appear. Confirm with
+   `clawhub package explore oauth-connector` or `clawhub package moderation-status`.
+3. **`--clawscan-note` is rejected** by the registry (`clawScanNote: invalid
+   value`). Publish without it.
