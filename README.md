@@ -1,52 +1,46 @@
 # Gmail Connection (oauth-connector)
 
-Manage Google Workspace OAuth authorization for **Gmail** from the OpenClaw
-Control UI, and check whether it is wired up as an OpenClaw MCP server.
-
-## Where the code lives (as of 2026-12-18)
-
-The source of truth is **`~/.openclaw/workspace-coding-agent/oauth-connector/`**
-(this directory).
-
-The Gateway still loads the global plugin from `~/.openclaw/extensions/oauth-connector/`,
-so that side keeps a thin shell (`openclaw.plugin.json` + `package.json` +
-`README.md` + `dist/`).
-
-After changing the code you must sync the build output, otherwise the Gateway
-keeps running the old code:
-
-```bash
-npm run build                # tsc + plugins build + clean stale bundles
-./scripts/sync-runtime.sh     # build, then sync to ~/.openclaw/extensions/oauth-connector/
-openclaw plugins reload oauth-connector
-```
-
-To sync existing `dist/` without rebuilding: `./scripts/sync-runtime.sh --no-build`.
-
-> Note: `openclaw plugins reload` works while the Gateway is running, but
-> `openclaw mcp probe/doctor` needs **exclusive** state ownership and is
-> rejected while the Gateway is up (E-087/E-088).
-
-## Why not composio
-
-`gog` (the Google Workspace CLI) talks to the Google APIs directly:
-
-- Authorization jumps straight to Google — no third-party interstitial login
-  page plus a separate "connect" page
-- Refresh tokens live in the local **GNOME Keyring**, never on disk in the clear
-- `gog mcp` runs as a **stdio MCP server** out of the box, and `--gmail-no-send`
-  structurally blocks sending mail
+Connect a Google account so its Gmail can be used through OpenClaw. The plugin
+is a Control UI page for managing the Google OAuth authorization of the
+`gog` (Google Workspace CLI) account, and for exposing it to OpenClaw as an MCP
+server.
 
 ## Features
 
 - Shows whether the OAuth client credentials are configured, which accounts are
-  authorized, and which services/scopes each token covers
-- One click generates the authorization link (it never appears in the conversation log)
-- Paste the browser callback URL to finish — **no public hostname required**
-- Disconnect (deletes the locally stored refresh token)
-- Points at the exact command to run when something is missing
-- The Gmail logo (`assets/icon.svg`) is used for the sidebar entry and the
-  side-panel tab — see [NOTICE](NOTICE) for the trademark attribution
+  authorized, and which services and scopes each token covers
+- Generates the Google authorization link in one click (it never appears in the
+  model conversation)
+- Finishes the sign-in by pasting the browser callback URL — **no public
+  hostname required**
+- Disconnect an account (removes the locally stored refresh token)
+- Shows the exact command to run when something is missing
+- Uses the Gmail logo for the sidebar entry and side-panel tab — see
+  [NOTICE](NOTICE) for the trademark attribution
+
+## Requirements
+
+- The `gog` Google Workspace CLI on `PATH`
+- A Google Cloud project with the Gmail API enabled and an OAuth client
+- Google OAuth authorization for the account(s) you want to connect
+
+## Install
+
+```bash
+openclaw plugins install @rogerchen1997/oauth-connector --accept-capabilities
+```
+
+> Use the `@owner/name` form — the bare `oauth-connector@latest` spec does not
+> resolve on the ClawHub registry.
+
+## First run
+
+1. Create a project in Google Cloud Console and enable the Gmail API
+2. Configure the OAuth consent screen (External + add your account to Test users)
+3. Create a **Desktop app** OAuth client and download `client_secret.json`
+4. Run `gog auth credentials set /path/to/client_secret.json`
+5. Open the Gmail Connection panel, enter the email address, click **Connect**,
+   approve in the browser, then paste the callback URL back
 
 ## Why the callback URL has to be pasted back
 
@@ -60,15 +54,6 @@ The port is chosen by `gog` per authorization attempt (for example
 `http://127.0.0.1:40415/oauth2/callback`), so it differs between runs. Copy the
 whole URL; do not retype it.
 
-## First run
-
-1. Create a project in Google Cloud Console and enable the Gmail API
-2. Configure the OAuth consent screen (External + add your own account to Test users)
-3. Create a **Desktop app** OAuth client and download `client_secret.json`
-4. Run `gog auth credentials set /path/to/client_secret.json`
-5. Back on the panel, enter the email address → click **Connect** → approve in
-   the browser → paste the callback URL
-
 ## Use as an MCP server
 
 ```bash
@@ -81,79 +66,46 @@ openclaw mcp set gog-gmail '{
 This exposes six tools: `gmail_search`, `gmail_get_message`,
 `gmail_get_thread`, `gmail_get_draft`, `gmail_list_drafts`, `gmail_list_labels`.
 
-The panel surfaces this status directly, and tells you the exact command to run
+The panel surfaces this status directly and tells you the exact command to run
 when the server is not registered yet.
 
 ## Credential backend
 
-`gog` only reads `GOG_KEYRING_BACKEND` / `GOG_KEYRING_PASSWORD` from the process
-environment — its own config file is not consulted for these. A headless
-Gateway usually starts without a login shell, so those variables are often
-missing even though your interactive shell sets them.
+`gog` reads `GOG_KEYRING_BACKEND` / `GOG_KEYRING_PASSWORD` from the process
+environment; its own config file is not consulted for these. A headless
+Gateway often starts without a login shell, so those variables can be missing
+even though your interactive shell sets them.
 
-The plugin therefore reads `~/.profile`, `~/.bash_profile`, `~/.bashrc` and
-`~/.zshrc` and forwards any `GOG_*` variables it finds, so it behaves the same
-as the CLI does. If the panel reports that no stored accounts could be read,
-set both variables in your shell profile.
-
-## Tests
-
-```bash
-npm test
-```
-
-Three groups:
-
-- **Pure functions** (`src/core.ts`): gog output parsing, setup-guide
-  formatting, shell environment parsing
-- **Behaviour** (`test/plugin.test.ts`): drives the whole flow with a fake gog
-  CLI (authorize, bind, disconnect, diagnostics)
-- **Release guards** (`test/package.test.ts`): package name matches the plugin
-  id, no credentials or personal paths leak, the manifest is complete, and
-  **no untranslated (CJK) text remains** in the source, the build output, or
-  the README
-
-Dependency injection: the plugin's `createHandlers(api, deps)` accepts
-replaceable `deps` (exec / fs / env / home), so the tests never call the real
-gog and never modify the host environment.
+The plugin reads `~/.profile`, `~/.bash_profile`, `~/.bashrc` and `~/.zshrc`
+and forwards any `GOG_*` variables it finds, so it behaves the same as the CLI
+does. If the panel reports that no stored accounts could be read, set both
+variables in your shell profile.
 
 ## Security
 
 - Reading the status requires `operator.read`
-- Starting authorization, finishing the binding, and disconnecting require `operator.write`
-- The authorization link only ever appears in the panel, never in the model conversation
-- This plugin **holds no tokens**; it only calls the gog CLI and renders the result
+- Starting authorization, finishing the binding, and disconnecting require
+  `operator.write`
+- The authorization link only ever appears in the panel, never in the model
+  conversation
+- This plugin **holds no tokens**; it only calls the `gog` CLI and renders the
+  result
 
-## Install
-
-```bash
-openclaw plugins install @rogerchen1997/oauth-connector --accept-capabilities
-```
-
-Use the `@owner/name` form — the bare `oauth-connector@latest` spec does not
-resolve on the ClawHub registry.
-
-## Publishing a new version
+## Development
 
 ```bash
-npm run build
-npm pack                                   # ClawPack artifact (npm pack, NOT `openclaw plugins pack`)
-clawhub package publish ./oauth-connector-<version>.tgz \
-  --family code-plugin \
-  --version <version> \
-  --tags latest \
-  --source-repo rogerchen1997/openclaw-plugin-oauth-connector \
-  --source-commit $(git rev-parse HEAD) \
-  --changelog "<changelog>"
+npm run build      # compile TypeScript and build the Control UI
+npm test           # run the test suite
+npm run validate   # validate the plugin manifest and Control UI assets
 ```
 
-Three things to know:
+Tests cover the pure helpers (`src/core.ts`), the operation handlers against a
+fake `gog` CLI (`test/plugin.test.ts`), the Control UI page mounted in a DOM
+(`test/control-ui.test.ts`), and release guards (`test/package.test.ts`).
 
-1. **Use `npm pack`.** `openclaw plugins pack` rewrites `package.json` and
-   drops `dist/core.js`, `dist/contract.js`, `dist/control-ui.js` and
-   `README.md` from the artifact.
-2. **The publish is asynchronous.** The CLI prints `OK. Published` while the
-   release is still `pending`; it takes a few minutes to appear. Confirm with
-   `clawhub package explore oauth-connector` or `clawhub package moderation-status`.
-3. **`--clawscan-note` is rejected** by the registry (`clawScanNote: invalid
-   value`). Publish without it.
+The plugin's `createHandlers(api, deps)` accepts replaceable `deps`
+(exec / fs / env / home), so the tests never call the real `gog` and never
+touch the host environment.
+
+Maintainer notes (release and publishing workflow) are in
+[DEVELOPING.md](DEVELOPING.md).

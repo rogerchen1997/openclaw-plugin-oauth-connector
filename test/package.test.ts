@@ -22,6 +22,10 @@ const SECRET_PATTERNS: Array<{ rule: RegExp; label: string }> = [
     label: "personal mailbox",
   },
   { rule: /192\.168\.\d+\.\d+/, label: "LAN address" },
+  // Dev-only checkout / maintenance references must not reach user-facing
+  // docs (the README and NOTICE ship in the published package).
+  { rule: /workspace-coding-agent/, label: "dev checkout path" },
+  { rule: /sync-runtime\.sh/, label: "local dev script" },
 ];
 
 function sourceFiles(): string[] {
