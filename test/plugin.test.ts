@@ -206,6 +206,67 @@ describe("createHandlers", () => {
     assert.ok(status.diagnostics.some((d) => d.includes("credentials set")));
   });
 
+  test("status exposes the per-account services and scopes", async () => {
+    const deps = makeDeps({
+      whichPath: "/usr/local/bin/gog",
+      gogOutputs: {
+        "auth credentials list": { stdout: "ok\n" },
+        "auth list --json": {
+          stdout: JSON.stringify({
+            accounts: [
+              {
+                email: "a@b.com",
+                auth: "oauth",
+                services: ["gmail"],
+                scopes: ["https://www.googleapis.com/auth/gmail.modify"],
+              },
+            ],
+          }),
+        },
+        "auth services": { stdout: "gmail  true  Gmail API\n" },
+      },
+    });
+    const handlers = createHandlers(api, deps);
+    const status = await handlers.status();
+    assert.deepEqual(status.connections[0]!.services, ["gmail"]);
+    assert.deepEqual(status.connections[0]!.scopes, ["https://www.googleapis.com/auth/gmail.modify"]);
+    assert.equal(status.gmailAvailable, true);
+  });
+
+  test("status warns when Gmail is not enabled for the authorized account", async () => {
+    const deps = makeDeps({
+      whichPath: "/usr/local/bin/gog",
+      gogOutputs: {
+        "auth credentials list": { stdout: "ok\n" },
+        "auth list --json": {
+          stdout: JSON.stringify({ accounts: [{ email: "a@b.com", auth: "oauth", services: ["calendar"] }] }),
+        },
+        "auth services": { stdout: "calendar  true  Calendar API\n" },
+      },
+    });
+    const handlers = createHandlers(api, deps);
+    const status = await handlers.status();
+    assert.equal(status.gmailAvailable, false);
+    assert.ok(status.diagnostics.some((d) => /Gmail service is not enabled/i.test(d)));
+  });
+
+  test("status suggests the mcp command when the server is not registered", async () => {
+    const deps = makeDeps({
+      whichPath: "/usr/local/bin/gog",
+      gogOutputs: {
+        "auth credentials list": { stdout: "ok\n" },
+        "auth list --json": {
+          stdout: JSON.stringify({ accounts: [{ email: "a@b.com", auth: "oauth", services: ["gmail"] }] }),
+        },
+        "auth services": { stdout: "gmail  true  Gmail API\n" },
+      },
+    });
+    const handlers = createHandlers({ config: { mcp: { servers: {} } } }, deps);
+    const status = await handlers.status();
+    assert.equal(status.mcpRegistered, false);
+    assert.ok(status.diagnostics.some((d) => /openclaw mcp set gog-gmail/.test(d)));
+  });
+
   test("status reports gog as unavailable when the CLI cannot run", async () => {
     const deps = makeDeps({
       whichPath: undefined,
@@ -215,7 +276,7 @@ describe("createHandlers", () => {
     const handlers = createHandlers(api, deps);
     const status = await handlers.status();
     assert.equal(status.gogAvailable, false);
-    assert.ok(status.diagnostics.some((d) => d.includes("gog")));
+    assert.ok(status.diagnostics.some((d) => /gog command was not found/i.test(d)));
   });
 
   test("status explains an unreadable credential store", async () => {
@@ -322,7 +383,7 @@ describe("createHandlers", () => {
     const handlers = createHandlers(api, deps);
     const done = await handlers.complete({ email: "a@b.com", authUrl: "http://localhost/?code=x&state=y" });
     assert.equal(done.authorized, false);
-    assert.match(done.message, /账号与请求的账号不一致/);
+    assert.match(done.message, /does not match the requested account/);
   });
 
   test("complete rejects an empty callback URL before touching gog", async () => {

@@ -130,7 +130,10 @@ describe("package metadata", () => {
 
   test("npm test is wired up", () => {
     const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-    assert.match(pkg.scripts?.test ?? "", /node --test/);
+    // The CSS loader hook is required: dist/control-ui.js imports the
+    // stylesheet, which Node cannot load without it.
+    assert.match(pkg.scripts?.test ?? "", /--test/);
+    assert.match(pkg.scripts?.test ?? "", /loader-css/);
   });
 });
 
@@ -142,5 +145,40 @@ describe("built output is current", () => {
       { cwd: root },
     );
     assert.equal(stdout.trim(), "object");
+  });
+});
+
+describe("the plugin UI is English-only", () => {
+  /** CJK ideographs and CJK punctuation that would indicate untranslated text. */
+  const CJK = /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/;
+
+  test("no CJK characters remain in the source or build output", () => {
+    const offenders: string[] = [];
+    for (const file of sourceFiles()) {
+      const text = readFileSync(file, "utf8");
+      const lines = text.split(/\r?\n/);
+      for (const [index, line] of lines.entries()) {
+        if (CJK.test(line)) {
+          offenders.push(`${file.replace(root, "")}:${index + 1} :: ${line.trim().slice(0, 80)}`);
+        }
+      }
+    }
+    assert.deepEqual(offenders, [], `untranslated text found:\n${offenders.join("\n")}`);
+  });
+
+  test("the manifest advertises the plugin in English", () => {
+    const manifest = JSON.parse(readFileSync(join(root, "openclaw.plugin.json"), "utf8"));
+    assert.equal(manifest.name, "Gmail Connection");
+    assert.ok(!CJK.test(manifest.name));
+    assert.ok(!CJK.test(manifest.description));
+  });
+
+  test("the README is written in English", () => {
+    const readme = readFileSync(join(root, "README.md"), "utf8");
+    const offenders = readme
+      .split(/\r?\n/)
+      .filter((line) => CJK.test(line))
+      .slice(0, 5);
+    assert.deepEqual(offenders, [], `untranslated README lines:\n${offenders.join("\n")}`);
   });
 });

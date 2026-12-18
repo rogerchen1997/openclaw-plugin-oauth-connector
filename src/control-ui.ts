@@ -5,60 +5,116 @@ import "./control-ui.css";
 
 type GogState = "authorized" | "needs-setup" | "not-authorized";
 
+type StatusReport = {
+  clientConfigured: boolean;
+  connections: Array<{
+    email: string;
+    state: string;
+    tokenStored: boolean;
+    services: string[];
+    scopes: string[];
+  }>;
+  services: string[];
+  mcpRegistered: boolean;
+  gogAvailable: boolean;
+  gmailAvailable: boolean;
+  diagnostics: string[];
+};
+
 const STATE_LABEL: Record<string, string> = {
-  authorized: "已连接",
-  "needs-setup": "缺少 OAuth 客户端",
-  "not-authorized": "未授权",
+  authorized: "Connected",
+  "needs-setup": "Missing OAuth client",
+  "not-authorized": "Not authorized",
 };
 
 const STATE_HINT: Record<string, string> = {
-  authorized: "刷新令牌已保存在本机，令牌会自动续期。",
-  "needs-setup": "还没有保存 OAuth 客户端凭据，先执行 gog auth credentials set。",
-  "not-authorized": "这个账号还没有授权令牌。",
+  authorized: "A refresh token is stored on this machine. It renews automatically.",
+  "needs-setup": "No OAuth client credentials are stored yet. Run: gog auth credentials set <client_secret.json>",
+  "not-authorized": "This account has no authorization token yet.",
 };
+
+/** Human-friendly labels for the OAuth scopes gog grants for Gmail. */
+const SCOPE_LABELS: Record<string, string> = {
+  "https://www.googleapis.com/auth/gmail.modify": "Read & modify mail",
+  "https://www.googleapis.com/auth/gmail.readonly": "Read mail only",
+  "https://www.googleapis.com/auth/gmail.compose": "Compose mail",
+  "https://www.googleapis.com/auth/gmail.send": "Send mail",
+  "https://www.googleapis.com/auth/gmail.settings.basic": "Manage mail settings",
+  "https://www.googleapis.com/auth/gmail.settings.sharing": "Manage forwarding & sharing",
+  "https://www.googleapis.com/auth/gmail.metadata": "Read mail metadata",
+  "https://www.googleapis.com/auth/userinfo.email": "Read account email",
+  openid: "OpenID sign-in",
+};
+
+/** Turn a scope URL into a short, readable label. */
+function scopeLabel(scope: string): string {
+  const known = SCOPE_LABELS[scope];
+  if (known) return known;
+  const tail = scope.split("/").pop() ?? scope;
+  return tail.replace(/[._]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+/**
+ * Set a <select>'s value.
+ *
+ * Assigning `.value` is the normal path, but some DOM implementations expose
+ * a getter-only `value` on the select element. Marking the matching option as
+ * selected works everywhere, so try that first and fall back to the setter.
+ */
+function setSelectValue(select: HTMLSelectElement, value: string): void {
+  for (const option of Array.from(select.options ?? [])) {
+    option.selected = option.value === value;
+  }
+  try {
+    select.value = value;
+  } catch {
+    // getter-only value: the selected option above is enough
+  }
+}
 
 export default defineControlUiPlugin({
   id: contract.pluginId,
   activate(host) {
     host.ui.registerNavigation({
-      id: "oauth-connections",
-      label: "OAuth 连接",
-      page: { id: "oauth-connections" },
+      id: "gmail-connection",
+      label: "Gmail Connection",
+      page: { id: "gmail-connection" },
       icon: "plug",
     });
 
     host.ui.registerPage({
-      id: "oauth-connections",
-      label: "OAuth 连接",
+      id: "gmail-connection",
+      label: "Gmail Connection",
       mount(container, context) {
         const feature = createFeatureClient(contract, context.host);
         const section = document.createElement("section");
         section.className = "oauth-connector-page";
 
         const heading = document.createElement("h1");
-        heading.textContent = "OAuth 连接";
+        heading.textContent = "Gmail Connection";
         const intro = document.createElement("p");
         intro.className = "oauth-connector-intro";
         intro.textContent =
-          "管理 Google Workspace（gog CLI）的 OAuth 授权，并查看它是否已注册为 OpenClaw 的 MCP server。授权链接只显示在这里，不会写入对话记录。";
+          "Connect a Google account for Gmail and expose it to OpenClaw as an MCP server. " +
+          "The authorization link is shown only here and never enters the conversation log.";
 
         const form = document.createElement("div");
         form.className = "oauth-connector-form";
 
         const accountSelect = document.createElement("select");
-        accountSelect.setAttribute("aria-label", "Google 账号");
+        accountSelect.setAttribute("aria-label", "Google account");
         const emailInput = document.createElement("input");
         emailInput.type = "email";
-        emailInput.placeholder = "your@gmail.com";
-        emailInput.setAttribute("aria-label", "Google 账号邮箱");
+        emailInput.placeholder = "name@example.com";
+        emailInput.setAttribute("aria-label", "Google account email");
         const connectButton = document.createElement("button");
         connectButton.type = "button";
-        connectButton.textContent = "连接";
+        connectButton.textContent = "Connect";
 
         const swapButton = document.createElement("button");
         swapButton.type = "button";
         swapButton.className = "is-secondary";
-        swapButton.textContent = "换一个账号";
+        swapButton.textContent = "Use another account";
         swapButton.hidden = true;
 
         form.append(accountSelect, emailInput, connectButton, swapButton);
@@ -66,7 +122,7 @@ export default defineControlUiPlugin({
         const guideBox = document.createElement("details");
         guideBox.className = "oauth-connector-guide";
         const guideSummary = document.createElement("summary");
-        guideSummary.textContent = "还没有 OAuth 客户端？点这里看设置步骤";
+        guideSummary.textContent = "Need an OAuth client? Open the setup guide";
         const guideBody = document.createElement("pre");
         guideBody.className = "oauth-connector-raw";
         guideBox.append(guideSummary, guideBody);
@@ -107,15 +163,16 @@ export default defineControlUiPlugin({
               if (email === selected) option.selected = true;
               accountSelect.append(option);
             }
-            if (!selected && options.length > 0) accountSelect.value = options[0]!;
+            if (!selected && options.length > 0) setSelectValue(accountSelect, options[0]!);
           }
           swapButton.hidden = options.length === 0;
+          swapButton.textContent = accountSelect.hidden ? "Use another account" : "Pick a known account";
         };
 
         const render = async () => {
           if (disposed || context.signal.aborted) return;
           try {
-            const report = await feature.invoke("status", {});
+            const report = (await feature.invoke("status", {})) as StatusReport;
             if (disposed || context.signal.aborted) return;
 
             knownEmails = report.connections.map((entry) => entry.email);
@@ -126,35 +183,35 @@ export default defineControlUiPlugin({
             summary.className = "oauth-connector-card";
             const summaryHead = document.createElement("header");
             const summaryTitle = document.createElement("h2");
-            summaryTitle.textContent = "gog (Google Workspace CLI)";
+            summaryTitle.textContent = "gog — Google Workspace CLI";
             const authorized = report.connections.some((entry) => entry.state === "authorized");
             const badge = document.createElement("span");
             badge.className = `oauth-connector-badge is-${authorized ? "authorized" : "requires-authorization"}`;
             badge.textContent = !report.gogAvailable
-              ? "未安装"
+              ? "Not installed"
               : authorized
-                ? "已连接"
+                ? "Connected"
                 : report.clientConfigured
-                  ? "未授权"
-                  : "缺少客户端";
+                  ? "Not authorized"
+                  : "Missing client";
             summaryHead.append(summaryTitle, badge);
 
             const summaryHint = document.createElement("p");
             summaryHint.className = "oauth-connector-hint";
             summaryHint.textContent = authorized
-              ? `已授权账号：${report.connections
+              ? `Authorized account${report.connections.filter((e) => e.state === "authorized").length > 1 ? "s" : ""}: ${report.connections
                   .filter((entry) => entry.state === "authorized")
                   .map((entry) => entry.email)
-                  .join("、")}`
+                  .join(", ")}`
               : report.clientConfigured
-                ? "客户端凭据已保存，但还没有账号完成授权。"
-                : "先在 Google Cloud Console 创建 OAuth 客户端，再执行 gog auth credentials set。";
+                ? "Client credentials are stored, but no account has been authorized yet."
+                : "Create an OAuth client in Google Cloud Console first, then run: gog auth credentials set <client_secret.json>";
 
             const mcpRow = document.createElement("p");
             mcpRow.className = "oauth-connector-hint";
             mcpRow.textContent = report.mcpRegistered
-              ? "已注册为 OpenClaw MCP server，工具可直接使用。"
-              : "尚未注册为 MCP server，授权后需要在 mcp.servers 里配置 gog mcp。";
+              ? "Registered as an OpenClaw MCP server — the Gmail tools are ready to use."
+              : "Not registered as an MCP server yet. After authorizing, add it with: openclaw mcp set gog-gmail";
 
             summary.append(summaryHead, summaryHint, mcpRow);
             list.append(summary);
@@ -167,16 +224,26 @@ export default defineControlUiPlugin({
               diagnostics.append(row);
             }
 
+            if (report.connections.length === 0) {
+              const empty = document.createElement("p");
+              empty.className = "oauth-connector-empty";
+              empty.textContent =
+                "No Google account is connected yet. Enter an email address above and click Connect to start the sign-in.";
+              list.append(empty);
+            }
+
             for (const connection of report.connections) {
-              list.append(renderAccount(connection.email, connection.state as GogState));
+              list.append(renderAccount(connection));
             }
           } catch (error) {
             if (disposed || context.signal.aborted) return;
-            status.textContent = `读取状态失败：${String(error)}`;
+            status.textContent = `Could not read status: ${String(error)}`;
           }
         };
 
-        const renderAccount = (email: string, state: GogState) => {
+        const renderAccount = (connection: StatusReport["connections"][number]) => {
+          const email = connection.email;
+          const state = connection.state as GogState;
           const card = document.createElement("article");
           card.className = "oauth-connector-card";
           const head = document.createElement("header");
@@ -189,50 +256,79 @@ export default defineControlUiPlugin({
           const hint = document.createElement("p");
           hint.className = "oauth-connector-hint";
           hint.textContent = STATE_HINT[state] ?? "";
+
+          card.append(head, hint);
+
+          // Gmail scope summary: what the connected token can actually do.
+          if (state === "authorized" && connection.services.length > 0) {
+            const services = document.createElement("p");
+            services.className = "oauth-connector-hint";
+            services.textContent = `Services: ${connection.services.join(", ")}`;
+            card.append(services);
+          }
+
+          if (state === "authorized" && connection.scopes.length > 0) {
+            const scopesBox = document.createElement("details");
+            scopesBox.className = "oauth-connector-scopes";
+            const scopesSummary = document.createElement("summary");
+            scopesSummary.textContent = `Permissions granted (${connection.scopes.length})`;
+            const scopesList = document.createElement("ul");
+            for (const scope of connection.scopes) {
+              const item = document.createElement("li");
+              item.textContent = scopeLabel(scope);
+              scopesList.append(item);
+            }
+            scopesBox.append(scopesSummary, scopesList);
+            card.append(scopesBox);
+          }
+
           const actions = document.createElement("div");
           actions.className = "oauth-connector-actions";
           const disconnect = document.createElement("button");
           disconnect.type = "button";
           disconnect.className = "is-secondary";
-          disconnect.textContent = "断开";
+          disconnect.textContent = "Disconnect";
           disconnect.disabled = state !== "authorized";
           disconnect.onclick = async () => {
             disconnect.disabled = true;
             status.textContent = "";
             try {
               const result = await feature.invoke("disconnect", { email });
-              status.textContent = result.disconnected ? `${email} 已断开。` : `断开失败：${email}`;
+              status.textContent = result.disconnected
+                ? `${email} was disconnected.`
+                : `Could not disconnect ${email}.`;
               await render();
             } catch (error) {
-              status.textContent = `断开失败：${String(error)}`;
+              status.textContent = `Could not disconnect: ${String(error)}`;
               disconnect.disabled = false;
             }
           };
           actions.append(disconnect);
-          card.append(head, hint, actions);
+          card.append(actions);
           return card;
         };
 
         const openFlow = async () => {
           const email = currentEmail();
           if (!email) {
-            status.textContent = "请先填写 Google 账号邮箱。";
+            status.textContent = "Enter a Google account email address first.";
             return;
           }
           connectButton.disabled = true;
-          status.textContent = "";
+          status.textContent = "Opening the Google sign-in…";
           flow.replaceChildren();
           try {
             const link = await feature.invoke("start", { email });
             if (disposed || context.signal.aborted) return;
+            status.textContent = "";
             if (link.status === "authorized") {
-              status.textContent = `${email} 已完成授权。`;
+              status.textContent = `${email} is already authorized.`;
               await render();
               connectButton.disabled = false;
               return;
             }
             if (link.status === "expired") {
-              status.textContent = "授权链接已过期，请重新点击「连接」。";
+              status.textContent = "The authorization link expired. Click Connect again to get a new one.";
               connectButton.disabled = false;
               return;
             }
@@ -240,12 +336,15 @@ export default defineControlUiPlugin({
             const steps = document.createElement("ol");
             steps.className = "oauth-connector-steps";
             const stepOne = document.createElement("li");
-            stepOne.textContent = "在手机或电脑浏览器中打开下面的链接，登录并同意授权。";
+            stepOne.textContent = "Open the link below in a browser on any phone or computer.";
             const stepTwo = document.createElement("li");
-            stepTwo.textContent = "授权后浏览器会跳到一个打不开的页面，这是正常的。";
+            stepTwo.textContent = "Sign in with your Google account and approve the access.";
             const stepThree = document.createElement("li");
-            stepThree.textContent = "复制地址栏里的完整链接，粘贴到下面的输入框。";
-            steps.append(stepOne, stepTwo, stepThree);
+            stepThree.textContent =
+              "The browser lands on a page that cannot load — that is expected.";
+            const stepFour = document.createElement("li");
+            stepFour.textContent = "Copy the full URL from the address bar and paste it below.";
+            steps.append(stepOne, stepTwo, stepThree, stepFour);
 
             const linkBox = document.createElement("div");
             linkBox.className = "oauth-connector-link";
@@ -253,17 +352,17 @@ export default defineControlUiPlugin({
             anchor.href = link.authorizationUrl;
             anchor.target = "_blank";
             anchor.rel = "noopener noreferrer";
-            anchor.textContent = "打开授权链接";
+            anchor.textContent = "Open the authorization link";
             const copyButton = document.createElement("button");
             copyButton.type = "button";
             copyButton.className = "is-secondary";
-            copyButton.textContent = "复制链接";
+            copyButton.textContent = "Copy link";
             copyButton.onclick = async () => {
               try {
                 await navigator.clipboard.writeText(link.authorizationUrl);
-                status.textContent = "授权链接已复制。";
+                status.textContent = "Authorization link copied.";
               } catch {
-                status.textContent = "复制失败，请手动选中链接复制。";
+                status.textContent = "Copy failed — please select the link and copy it manually.";
               }
             };
             const raw = document.createElement("code");
@@ -273,21 +372,23 @@ export default defineControlUiPlugin({
 
             const input = document.createElement("input");
             input.type = "text";
-            input.placeholder = "粘贴浏览器地址栏的完整回调链接";
-            input.setAttribute("aria-label", "回调链接");
+            input.placeholder = "Paste the full callback URL from your address bar";
+            input.setAttribute("aria-label", "Callback URL");
 
             const submit = document.createElement("button");
             submit.type = "button";
-            submit.textContent = "完成连接";
+            submit.textContent = "Finish connecting";
             submit.onclick = async () => {
               submit.disabled = true;
-              status.textContent = "";
+              status.textContent = "Exchanging the callback URL…";
               try {
                 const done = await feature.invoke("complete", { email, authUrl: input.value.trim() });
-                status.textContent = done.authorized ? `${email} 授权成功。` : `授权未完成：${done.message}`;
+                status.textContent = done.authorized
+                  ? `${email} is connected.`
+                  : `Authorization did not complete: ${done.message}`;
                 await render();
               } catch (error) {
-                status.textContent = `完成连接失败：${String(error)}`;
+                status.textContent = `Could not finish connecting: ${String(error)}`;
               } finally {
                 submit.disabled = false;
               }
@@ -296,15 +397,16 @@ export default defineControlUiPlugin({
             const cancel = document.createElement("button");
             cancel.type = "button";
             cancel.className = "is-secondary";
-            cancel.textContent = "取消";
+            cancel.textContent = "Cancel";
             cancel.onclick = () => {
               flow.replaceChildren();
               connectButton.disabled = false;
+              status.textContent = "";
             };
 
             flow.append(steps, linkBox, input, submit, cancel);
           } catch (error) {
-            status.textContent = `生成授权链接失败：${String(error)}`;
+            status.textContent = `Could not create the authorization link: ${String(error)}`;
           } finally {
             connectButton.disabled = false;
           }
@@ -316,24 +418,24 @@ export default defineControlUiPlugin({
           const usingSelect = !accountSelect.hidden;
           accountSelect.hidden = usingSelect;
           emailInput.hidden = !usingSelect;
-          if (usingSelect) emailInput.value = accountSelect.value;
-          else emailInput.value = accountSelect.value;
-          swapButton.textContent = usingSelect ? "换一个账号" : "从已有账号选";
+          emailInput.value = accountSelect.value;
+          swapButton.textContent = usingSelect ? "Pick a known account" : "Use another account";
+          emailInput.focus();
         };
 
         guideBox.addEventListener("toggle", async () => {
           if (!guideBox.open || guideBody.textContent) return;
           const email = currentEmail();
           if (!email) {
-            guideBody.textContent = "请先在上方填写 Google 账号邮箱。";
+            guideBody.textContent = "Enter a Google account email address above first.";
             return;
           }
-          guideBody.textContent = "正在获取设置步骤…";
+          guideBody.textContent = "Loading setup steps…";
           try {
             const guide = await feature.invoke("setup-guide", { email });
             guideBody.textContent = guide.guide;
           } catch (error) {
-            guideBody.textContent = `获取失败：${String(error)}`;
+            guideBody.textContent = `Could not load the guide: ${String(error)}`;
           }
         });
 

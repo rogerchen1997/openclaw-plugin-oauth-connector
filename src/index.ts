@@ -9,9 +9,9 @@ import type { FeatureInput, FeatureOutput } from "openclaw/plugin-sdk/feature-co
 import {
   asRecord,
   formatSetupGuide,
-  parseAccounts,
+  parseAccountDetails,
   parseExportLines,
-  parseTokenHolders,
+  parseServices,
   requireEmail,
 } from "./core.js";
 
@@ -19,7 +19,15 @@ const execFileAsync = promisify(execFile);
 
 type GogConnectionState = "authorized" | "needs-setup" | "not-authorized";
 
-type GogConnection = { email: string; state: GogConnectionState; tokenStored: boolean };
+type GogConnection = {
+  email: string;
+  state: GogConnectionState;
+  tokenStored: boolean;
+  /** Services the stored token covers, e.g. ["gmail"]. */
+  services: string[];
+  /** OAuth scopes granted to the stored token. */
+  scopes: string[];
+};
 
 type GogStatus = {
   clientConfigured: boolean;
@@ -28,6 +36,8 @@ type GogStatus = {
   mcpRegistered: boolean;
   /** Whether the gog CLI was found and is runnable. */
   gogAvailable: boolean;
+  /** Whether the Gmail service is available for the authorized account(s). */
+  gmailAvailable: boolean;
   /** Actionable hints when something is missing or unreadable. */
   diagnostics: string[];
 };
@@ -169,8 +179,9 @@ export async function runGog(
 
 export default defineFeaturePlugin({
   contract,
-  name: "OAuth 连接管理",
-  description: "在 Control UI 中管理 Google Workspace（gog）的 OAuth 授权状态，并绑定为 OpenClaw MCP server。",
+  name: "Gmail Connection",
+  description:
+    "Manage Google Workspace (gog) OAuth authorization for Gmail, and bind it as an OpenClaw MCP server.",
   setup(api) {
     return createHandlers(api, defaultDeps);
   },
@@ -199,46 +210,66 @@ export function createHandlers(
       const gogAvailable = !list.failed && !/not found|no such file/i.test(list.stderr);
       if (!gogAvailable) {
         diagnostics.push(
-          `找不到 gog 命令。安装 gog CLI，或把它放进 PATH（当前解析到：${await resolveGogBin(deps)}）。`,
+          `The gog command was not found. Install the gog CLI or put it on PATH (currently resolved to: ${await resolveGogBin(deps)}).`,
         );
       }
 
       const combined = `${credentials.stdout}\n${credentials.stderr}`;
       const clientConfigured = !/no oauth client credentials stored|no credentials stored|not configured/i.test(combined);
       if (!clientConfigured && gogAvailable) {
-        diagnostics.push("还没有 OAuth 客户端凭据：执行 gog auth credentials set <client_secret.json>。");
-      }
-
-      const holders = parseTokenHolders(list.stdout);
-      const accounts = parseAccounts(list.stdout);
-
-      const connections: GogConnection[] = [];
-      for (const email of accounts) {
-        const tokenStored = holders.has(email);
-        connections.push({
-          email,
-          tokenStored,
-          state: tokenStored ? "authorized" : "not-authorized",
-        });
-      }
-
-      if (gogAvailable && clientConfigured && holders.size === 0) {
         diagnostics.push(
-          "读不到已保存的账号：gog 只从进程环境读取 GOG_KEYRING_BACKEND / GOG_KEYRING_PASSWORD。若你的凭据后端不是默认的，在 shell 配置（~/.profile 或 ~/.bashrc）里设置这两个变量。",
+          "No OAuth client credentials are stored yet. Run: gog auth credentials set /path/to/client_secret.json",
         );
       }
 
-      const serviceNames = [...services.stdout.matchAll(/^([a-z][a-z0-9_-]*)\s+/gim)].map((match) => match[1]);
-      const servicesForAccount = holders.size > 0 ? serviceNames.filter((name) => name === "gmail") : [];
+      const accounts = parseAccountDetails(list.stdout);
+      const holders = accounts.filter((account) => account.tokenStored);
+
+      const connections: GogConnection[] = [];
+      for (const account of accounts) {
+        connections.push({
+          email: account.email,
+          tokenStored: account.tokenStored,
+          state: account.tokenStored ? "authorized" : "not-authorized",
+          services: account.services,
+          scopes: account.scopes,
+        });
+      }
+
+      if (gogAvailable && clientConfigured && holders.length === 0) {
+        diagnostics.push(
+          "No stored accounts could be read. gog only reads GOG_KEYRING_BACKEND / GOG_KEYRING_PASSWORD from the process environment. If your credential backend is not the default one, set both variables in your shell profile (~/.profile or ~/.bashrc).",
+        );
+      }
+
+      const serviceNames = parseServices(services.stdout);
+      const gmailAvailable =
+        holders.length > 0 &&
+        (serviceNames.includes("gmail") ||
+          holders.some((account) => account.services.some((service) => service.toLowerCase() === "gmail")));
+
+      if (gogAvailable && clientConfigured && holders.length > 0 && !gmailAvailable) {
+        diagnostics.push(
+          "The account is authorized, but the Gmail service is not enabled for it. Re-authorize with: gog auth add <email> --services gmail",
+        );
+      }
+
       const mcpServers = asRecord(asRecord(api.config?.mcp)?.servers);
       const mcpRegistered = Boolean(mcpServers && Object.keys(mcpServers).some((key) => /gog|gmail/i.test(key)));
+
+      if (gogAvailable && clientConfigured && holders.length > 0 && !mcpRegistered) {
+        diagnostics.push(
+          'Not registered as an MCP server yet. Add it with: openclaw mcp set gog-gmail \'{"command":"gog","args":["mcp","--allow-tool","gmail.*","--gmail-no-send"]}\'',
+        );
+      }
 
       return {
         clientConfigured,
         connections,
-        services: servicesForAccount,
+        services: serviceNames,
         mcpRegistered,
         gogAvailable,
+        gmailAvailable,
         diagnostics,
       };
     }
@@ -289,7 +320,7 @@ export function createHandlers(
         // account than the one being authorized ("authorized as X, expected Y").
         const mismatch = combined.match(/authorized as ([^,\s]+), expected ([^\s]+)/i);
         const message = mismatch
-          ? `授权的账号与请求的账号不一致：浏览器登录的是 ${mismatch[1]}，而请求的是 ${mismatch[2]}。请用同一个账号重新授权。`
+          ? `The signed-in account does not match the requested account: the browser signed in as ${mismatch[1]}, but ${mismatch[2]} was requested. Authorize with the same account and try again.`
           : combined.trim().slice(0, 1500) || "Sign-in completed.";
         return {
           email,

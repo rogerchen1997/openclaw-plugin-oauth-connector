@@ -18,6 +18,10 @@ export const GogConnection = Type.Object({
   state: GogConnectionState,
   /** Refresh-token presence only. Never the token itself. */
   tokenStored: Type.Boolean(),
+  /** Services the stored token covers, e.g. ["gmail"]. */
+  services: Type.Array(Type.String({ maxLength: 64 })),
+  /** OAuth scopes granted to the stored token. */
+  scopes: Type.Array(Type.String({ maxLength: 512 })),
 });
 
 export const GogStatus = Type.Object({
@@ -30,6 +34,8 @@ export const GogStatus = Type.Object({
   mcpRegistered: Type.Boolean(),
   /** Whether the gog CLI was found and is runnable. */
   gogAvailable: Type.Boolean(),
+  /** Whether Gmail is available for the authorized account(s). */
+  gmailAvailable: Type.Boolean(),
   /** Actionable hints when something is missing or unreadable. */
   diagnostics: Type.Array(Type.String({ maxLength: 1000 })),
 });
@@ -40,7 +46,7 @@ export const contract = defineFeatureContract({
     /** Read-only: gog client/credential/account status. */
     status: {
       kind: "query",
-      description: "Report gog OAuth client, stored account, and MCP registration status.",
+      description: "Report gog OAuth client, stored account, Gmail availability, and MCP registration status.",
       input: Type.Object({}, { additionalProperties: false }),
       output: GogStatus,
     },

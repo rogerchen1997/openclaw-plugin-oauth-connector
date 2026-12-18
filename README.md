@@ -1,58 +1,73 @@
-# OAuth 连接管理 (oauth-connector)
+# Gmail Connection (oauth-connector)
 
-在 OpenClaw 的 Control UI 里管理 Google Workspace（通过 `gog` CLI）的 OAuth 授权，
-并查看它是否已注册为 OpenClaw 的 MCP server。
+Manage Google Workspace OAuth authorization for **Gmail** from the OpenClaw
+Control UI, and check whether it is wired up as an OpenClaw MCP server.
 
-## 开发目录已迁移（2026-12-18）
+## Where the code lives (as of 2026-12-18)
 
-源码目录现在是 **`~/.openclaw/workspace-coding-agent/oauth-connector/`**（本目录）。
+The source of truth is **`~/.openclaw/workspace-coding-agent/oauth-connector/`**
+(this directory).
 
-Gateway 仍然从 `~/.openclaw/extensions/oauth-connector/` 加载全局插件，所以那一边
-保留一份**薄壳**（`openclaw.plugin.json` + `package.json` + `README.md` + `dist/`）。
+The Gateway still loads the global plugin from `~/.openclaw/extensions/oauth-connector/`,
+so that side keeps a thin shell (`openclaw.plugin.json` + `package.json` +
+`README.md` + `dist/`).
 
-改完代码后必须把构建产物同步过去，否则 Gateway 跑的还是旧代码：
+After changing the code you must sync the build output, otherwise the Gateway
+keeps running the old code:
 
 ```bash
-npm run build          # tsc + plugins build + 清理陈旧 bundle
-./scripts/sync-runtime.sh   # 构建 + 同步到 ~/.openclaw/extensions/oauth-connector/
+npm run build                # tsc + plugins build + clean stale bundles
+./scripts/sync-runtime.sh     # build, then sync to ~/.openclaw/extensions/oauth-connector/
 openclaw plugins reload oauth-connector
 ```
 
-只改运行时产物、不想重新构建时用 `./scripts/sync-runtime.sh --no-build`。
+To sync existing `dist/` without rebuilding: `./scripts/sync-runtime.sh --no-build`.
 
-> 注意：`openclaw plugins reload` 在 Gateway 运行时可用；`openclaw mcp probe/doctor`
-> 这类命令需要**离线独占** state ownership，Gateway 运行时会被拒（E-087/E-088）。
+> Note: `openclaw plugins reload` works while the Gateway is running, but
+> `openclaw mcp probe/doctor` needs **exclusive** state ownership and is
+> rejected while the Gateway is up (E-087/E-088).
 
-## 为什么不用 composio
+## Why not composio
 
-`gog`（Google Workspace CLI）直接对接 Google API：
+`gog` (the Google Workspace CLI) talks to the Google APIs directly:
 
-- 授权只跳一次 Google，不经第三方中间层的登录页 + 连接页
-- 刷新令牌存在本机 **GNOME Keyring**，不落盘
-- `gog mcp` 可直接作为 **stdio MCP server** 运行，`--gmail-no-send` 天然禁止发信
+- Authorization jumps straight to Google — no third-party interstitial login
+  page plus a separate "connect" page
+- Refresh tokens live in the local **GNOME Keyring**, never on disk in the clear
+- `gog mcp` runs as a **stdio MCP server** out of the box, and `--gmail-no-send`
+  structurally blocks sending mail
 
-## 功能
+## Features
 
-- 显示 OAuth 客户端凭据是否已配置、哪些账号已授权
-- 一键生成授权链接（不会出现在对话记录里）
-- 粘贴浏览器回调链接完成授权 —— **不需要公网域名**
-- 断开连接（删除本机保存的刷新令牌）
+- Shows whether the OAuth client credentials are configured, which accounts are
+  authorized, and which services/scopes each token covers
+- One click generates the authorization link (it never appears in the conversation log)
+- Paste the browser callback URL to finish — **no public hostname required**
+- Disconnect (deletes the locally stored refresh token)
+- Points at the exact command to run when something is missing
 
-## 为什么需要手动粘贴
+## Why the callback URL has to be pasted back
 
-Google 把回调地址固定注册为 `http://localhost:<port>`。在手机或笔记本上完成授权时，
-浏览器会跳回**你自己设备**的 localhost，而不是运行 OpenClaw 的那台机器。
-把地址栏里的完整链接粘贴回面板，CLI 就能用授权码换取刷新令牌。
+Google registers the OAuth redirect URI as `http://localhost:<port>`. When you
+complete the authorization on a phone or laptop, the browser redirects to
+**your own device's** localhost, not to the machine running OpenClaw. Copy the
+full URL from the address bar and paste it into the panel — the CLI then
+exchanges the authorization code for a refresh token.
 
-## 首次使用
+The port is chosen by `gog` per authorization attempt (for example
+`http://127.0.0.1:40415/oauth2/callback`), so it differs between runs. Copy the
+whole URL; do not retype it.
 
-1. 在 Google Cloud Console 创建项目并启用 Gmail API
-2. 配置 OAuth consent screen（External + 把自己的账号加进 Test users）
-3. 创建 **Desktop app** 类型的 OAuth client，下载 `client_secret.json`
-4. 执行 `gog auth credentials set /path/to/client_secret.json`
-5. 回到面板填邮箱 → 点「连接」→ 在浏览器授权 → 粘贴回调链接
+## First run
 
-## 作为 MCP server 使用
+1. Create a project in Google Cloud Console and enable the Gmail API
+2. Configure the OAuth consent screen (External + add your own account to Test users)
+3. Create a **Desktop app** OAuth client and download `client_secret.json`
+4. Run `gog auth credentials set /path/to/client_secret.json`
+5. Back on the panel, enter the email address → click **Connect** → approve in
+   the browser → paste the callback URL
+
+## Use as an MCP server
 
 ```bash
 openclaw mcp set gog-gmail '{
@@ -61,32 +76,53 @@ openclaw mcp set gog-gmail '{
 }'
 ```
 
-提供 `gmail_search`、`gmail_get_message`、`gmail_get_thread`、`gmail_get_draft`、
-`gmail_list_drafts`、`gmail_list_labels` 六个工具。
+This exposes six tools: `gmail_search`, `gmail_get_message`,
+`gmail_get_thread`, `gmail_get_draft`, `gmail_list_drafts`, `gmail_list_labels`.
 
-## 测试
+The panel surfaces this status directly, and tells you the exact command to run
+when the server is not registered yet.
+
+## Credential backend
+
+`gog` only reads `GOG_KEYRING_BACKEND` / `GOG_KEYRING_PASSWORD` from the process
+environment — its own config file is not consulted for these. A headless
+Gateway usually starts without a login shell, so those variables are often
+missing even though your interactive shell sets them.
+
+The plugin therefore reads `~/.profile`, `~/.bash_profile`, `~/.bashrc` and
+`~/.zshrc` and forwards any `GOG_*` variables it finds, so it behaves the same
+as the CLI does. If the panel reports that no stored accounts could be read,
+set both variables in your shell profile.
+
+## Tests
 
 ```bash
 npm test
 ```
 
-覆盖三类：
+Three groups:
 
-- **纯函数**（`src/core.ts`）：gog 输出解析、授权引导格式化、shell 环境变量解析
-- **行为**（`test/plugin.test.ts`）：用假的 gog CLI 驱动完整流程（授权、绑定、断开、诊断）
-- **发布守卫**（`test/package.test.ts`）：包名与插件 id 一致、无凭据/个人路径泄漏、manifest 字段完整
+- **Pure functions** (`src/core.ts`): gog output parsing, setup-guide
+  formatting, shell environment parsing
+- **Behaviour** (`test/plugin.test.ts`): drives the whole flow with a fake gog
+  CLI (authorize, bind, disconnect, diagnostics)
+- **Release guards** (`test/package.test.ts`): package name matches the plugin
+  id, no credentials or personal paths leak, the manifest is complete, and
+  **no untranslated (CJK) text remains** in the source, the build output, or
+  the README
 
-依赖注入：插件的 `createHandlers(api, deps)` 接受可替换的 `deps`（exec / fs / env / home），
-测试因此不需要真的调用 gog，也不需要改宿主环境。
+Dependency injection: the plugin's `createHandlers(api, deps)` accepts
+replaceable `deps` (exec / fs / env / home), so the tests never call the real
+gog and never modify the host environment.
 
-## 安全
+## Security
 
-- 状态读取需要 `operator.read`
-- 发起授权 / 完成绑定 / 断开连接需要 `operator.write`
-- 授权链接只出现在面板里，不写入模型对话
-- 本插件**不持有任何令牌**，只调用 gog CLI 并呈现其结果
+- Reading the status requires `operator.read`
+- Starting authorization, finishing the binding, and disconnecting require `operator.write`
+- The authorization link only ever appears in the panel, never in the model conversation
+- This plugin **holds no tokens**; it only calls the gog CLI and renders the result
 
-## 安装
+## Install
 
 ```bash
 openclaw plugins install <publisher>/oauth-connector

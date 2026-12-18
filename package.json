@@ -1,13 +1,13 @@
 {
   "name": "oauth-connector",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "type": "module",
   "private": true,
   "scripts": {
     "build": "tsc -p tsconfig.json && openclaw plugins build && node scripts/clean-stale-bundles.mjs",
     "validate": "openclaw plugins validate --json",
     "pack": "openclaw plugins pack --json",
-    "test": "tsc -p tsconfig.json && node --test test/*.test.ts"
+    "test": "tsc -p tsconfig.json && node --import ./test/loader-css.mjs --test test/*.test.ts"
   },
   "files": [
     "dist",
@@ -21,8 +21,9 @@
     "typebox": "^1.3.17"
   },
   "devDependencies": {
-    "openclaw": "2026.12.12",
     "esbuild": "0.28.2",
+    "linkedom": "^0.18.15",
+    "openclaw": "2026.12.12",
     "typescript": "7.0.2"
   },
   "openclaw": {

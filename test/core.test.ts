@@ -6,6 +6,8 @@ import {
   requireEmail,
   parseAccounts,
   parseTokenHolders,
+  parseAccountDetails,
+  parseServices,
   formatSetupGuide,
 } from "../src/core.ts";
 
@@ -149,6 +151,72 @@ describe("parseTokenHolders", () => {
 
   test("returns an empty set for no accounts", () => {
     assert.equal(parseTokenHolders(JSON.stringify({ accounts: [] })).size, 0);
+  });
+});
+
+describe("parseAccountDetails", () => {
+  test("captures services and scopes from the real gog account shape", () => {
+    // Real `gog auth list --json` output:
+    // { email, subject, client, services, scopes, created_at, auth }
+    const stdout = JSON.stringify({
+      accounts: [
+        {
+          email: "a@b.com",
+          subject: "123456",
+          client: "default",
+          services: ["gmail"],
+          scopes: ["email", "https://www.googleapis.com/auth/gmail.modify"],
+          created_at: "2026-01-01T00:00:00Z",
+          auth: "oauth",
+        },
+      ],
+    });
+    const [account] = parseAccountDetails(stdout);
+    assert.equal(account!.email, "a@b.com");
+    assert.equal(account!.tokenStored, true);
+    assert.deepEqual(account!.services, ["gmail"]);
+    assert.deepEqual(account!.scopes, ["email", "https://www.googleapis.com/auth/gmail.modify"]);
+  });
+
+  test("marks a non-oauth account as having no token", () => {
+    const stdout = JSON.stringify({ accounts: [{ email: "a@b.com", auth: "none" }] });
+    assert.equal(parseAccountDetails(stdout)[0]!.tokenStored, false);
+  });
+
+  test("defaults missing services and scopes to empty arrays", () => {
+    const stdout = JSON.stringify({ accounts: [{ email: "a@b.com", auth: "oauth" }] });
+    const account = parseAccountDetails(stdout)[0]!;
+    assert.deepEqual(account.services, []);
+    assert.deepEqual(account.scopes, []);
+  });
+
+  test("keeps plain-text output working with empty detail arrays", () => {
+    const account = parseAccountDetails("a@b.com\n")[0]!;
+    assert.equal(account.email, "a@b.com");
+    assert.equal(account.tokenStored, true);
+    assert.deepEqual(account.services, []);
+  });
+});
+
+describe("parseServices", () => {
+  test("reads service names from the gog auth services table", () => {
+    // Real output has a SERVICE header row, then "<name>  <bool>  <api>  <scopes>".
+    const stdout = [
+      "SERVICE        USER   APIS                                     SCOPES",
+      "gmail          true   Gmail API                                https://www.googleapis.com/auth/gmail.modify",
+      "calendar       true   Calendar API                             https://www.googleapis.com/auth/calendar",
+      "drive          true   Drive API                                https://www.googleapis.com/auth/drive",
+    ].join("\n");
+    assert.deepEqual(parseServices(stdout), ["gmail", "calendar", "drive"]);
+  });
+
+  test("does not treat the SERVICE header as a service", () => {
+    const stdout = "SERVICE        USER   APIS\n" + "gmail          true   Gmail API\n";
+    assert.ok(!parseServices(stdout).includes("service"));
+  });
+
+  test("returns an empty list for empty output", () => {
+    assert.deepEqual(parseServices(""), []);
   });
 });
 

@@ -1,3 +1,5 @@
 node_modules/
 dist/
 *.tgz
+# Scratch cache written by `openclaw plugins build`
+.openclaw/
