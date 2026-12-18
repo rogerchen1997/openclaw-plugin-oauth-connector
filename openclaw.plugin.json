@@ -2,7 +2,7 @@
   "id": "oauth-connector",
   "name": "Gmail Connection",
   "description": "Manage Google Workspace (gog) OAuth authorization for Gmail, and bind it as an OpenClaw MCP server.",
-  "version": "0.3.8",
+  "version": "0.3.11",
   "categories": [
     "integrations",
     "productivity"
