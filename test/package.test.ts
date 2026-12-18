@@ -217,12 +217,14 @@ describe("the plugin icon", () => {
   test("the manifest declares an accurate category", () => {
     const manifest = JSON.parse(readFileSync(join(root, "openclaw.plugin.json"), "utf8"));
     const categories = manifest.categories ?? [];
-    assert.ok(categories.length > 0, "the manifest must declare at least one category");
+    // The registry requires EXACTLY ONE category from its taxonomy and
+    // rejects a release that declares more.
+    assert.equal(categories.length, 1, "the registry requires exactly one category");
     assert.ok(
       categories.includes("integrations"),
-      "the primary category should be 'integrations' for a Google Workspace connector",
+      "the category should be 'integrations' for a Google Workspace connector",
     );
-    // The registry renders these as hashtags next to the listing title.
+    // The registry renders the category as the listing hashtag.
     assert.ok(
       !categories.includes("security"),
       "'security' was the wrong category for an OAuth/connectivity plugin",

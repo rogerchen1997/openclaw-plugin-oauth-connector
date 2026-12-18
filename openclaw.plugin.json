@@ -4,8 +4,7 @@
   "description": "Manage Google Workspace (gog) OAuth authorization for Gmail, and bind it as an OpenClaw MCP server.",
   "version": "0.3.11",
   "categories": [
-    "integrations",
-    "productivity"
+    "integrations"
   ],
   "configSchema": {
     "type": "object",
