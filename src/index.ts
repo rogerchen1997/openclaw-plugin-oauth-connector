@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -8,8 +8,10 @@ import { contract } from "./contract.js";
 import type { FeatureInput, FeatureOutput } from "openclaw/plugin-sdk/feature-contract";
 import {
   asRecord,
+  describeGogFailure,
   formatSetupGuide,
   parseAccountDetails,
+  parseClientSecret,
   parseExportLines,
   parseServices,
   requireEmail,
@@ -62,8 +64,17 @@ const envCache = new WeakMap<PluginDeps, { values: Record<string, string>; readA
  * PATH first, then the common per-user install locations.
  */
 export type PluginDeps = {
-  /** Run a command; returns { stdout, stderr }. Rejects on failure. */
-  exec: (file: string, args: string[], options: { timeout: number; env?: NodeJS.ProcessEnv }) => Promise<{ stdout: string; stderr: string }>;
+  /**
+   * Run a command; returns { stdout, stderr }. Rejects on failure.
+   *
+   * `input` is written to the child's stdin and closed, which is how the
+   * OAuth client JSON reaches `gog auth credentials set -`.
+   */
+  exec: (
+    file: string,
+    args: string[],
+    options: { timeout: number; env?: NodeJS.ProcessEnv; input?: string },
+  ) => Promise<{ stdout: string; stderr: string }>;
   /** Whether a path exists. */
   exists: (path: string) => boolean;
   /** Read a text file. */
@@ -74,9 +85,54 @@ export type PluginDeps = {
   env: () => NodeJS.ProcessEnv;
 };
 
+/** Run a command, optionally feeding stdin, without throwing on a non-zero exit. */
+function spawnWithInput(
+  file: string,
+  args: string[],
+  options: { timeout: number; env?: NodeJS.ProcessEnv; input?: string },
+): Promise<{ stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(file, args, { env: options.env, stdio: ["pipe", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      child.kill("SIGKILL");
+      reject(Object.assign(new Error(`Timed out after ${options.timeout}ms`), { stdout, stderr }));
+    }, options.timeout);
+
+    child.stdout?.on("data", (chunk) => { stdout += String(chunk); });
+    child.stderr?.on("data", (chunk) => { stderr += String(chunk); });
+    child.on("error", (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(Object.assign(error, { stdout, stderr }));
+    });
+    child.on("close", (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code === 0) {
+        resolve({ stdout, stderr });
+      } else {
+        reject(Object.assign(new Error(`Command exited with code ${code}`), { stdout, stderr }));
+      }
+    });
+
+    if (options.input !== undefined) child.stdin?.end(options.input);
+    else child.stdin?.end();
+  });
+}
+
 export const defaultDeps: PluginDeps = {
   exec: (file, args, options) =>
-    execFileAsync(file, args, { timeout: options.timeout, env: options.env }) as unknown as Promise<{ stdout: string; stderr: string }>,
+    options.input === undefined
+      ? (execFileAsync(file, args, { timeout: options.timeout, env: options.env }) as unknown as Promise<{ stdout: string; stderr: string }>)
+      : spawnWithInput(file, args, options),
   exists: existsSync,
   readFile: (path) => readFileSync(path, "utf8"),
   home: homedir,
@@ -160,11 +216,51 @@ export function gogEnv(deps: PluginDeps = defaultDeps): Record<string, string> {
 export async function runGog(
   args: string[],
   deps: PluginDeps = defaultDeps,
+  input?: string,
 ): Promise<{ stdout: string; stderr: string; failed: boolean }> {
   try {
     const result = await deps.exec(await resolveGogBin(deps), args, {
       timeout: GOG_TIMEOUT_MS,
       env: { ...deps.env(), ...gogEnv(deps) },
+      ...(input === undefined ? {} : { input }),
+    });
+    return { stdout: String(result.stdout ?? ""), stderr: String(result.stderr ?? ""), failed: false };
+  } catch (error) {
+    const failure = error as { stdout?: string; stderr?: string; message?: string };
+    return {
+      stdout: String(failure.stdout ?? ""),
+      stderr: String(failure.stderr ?? failure.message ?? ""),
+      failed: true,
+    };
+  }
+}
+
+/** Resolve the openclaw CLI the same way gog is resolved: PATH first. */
+export async function resolveOpenClawBin(deps: PluginDeps = defaultDeps): Promise<string> {
+  try {
+    const found = await deps.exec("which", ["openclaw"], { timeout: 5_000 });
+    const path = String(found.stdout ?? "").trim().split(/\r?\n/)[0]?.trim();
+    if (path) return path;
+  } catch {
+    // fall through to the bare command name
+  }
+  return "openclaw";
+}
+
+/**
+ * Run an `openclaw` subcommand.
+ *
+ * Used for `mcp add`, which is the only way this plugin can write the MCP
+ * server definition: `api.config` is read-only to plugins.
+ */
+export async function runOpenClaw(
+  args: string[],
+  deps: PluginDeps = defaultDeps,
+): Promise<{ stdout: string; stderr: string; failed: boolean }> {
+  try {
+    const result = await deps.exec(await resolveOpenClawBin(deps), args, {
+      timeout: GOG_TIMEOUT_MS,
+      env: deps.env(),
     });
     return { stdout: String(result.stdout ?? ""), stderr: String(result.stderr ?? ""), failed: false };
   } catch (error) {
@@ -295,8 +391,9 @@ export function createHandlers(
         const combined = `${result.stdout}\n${result.stderr}`;
         const urlMatch = combined.match(/https:\/\/[^\s"']+/);
         if (!urlMatch) {
+          const hint = describeGogFailure(combined);
           throw new Error(
-            `Could not start the Google sign-in. ${combined.trim().slice(0, 400) || "The gog CLI returned no authorization URL."}`,
+            hint ?? `Could not start the Google sign-in. ${combined.trim().slice(0, 400) || "The gog CLI returned no authorization URL."}`,
           );
         }
         return { email, authorizationUrl: urlMatch[0], remoteStep: true, status: "redirect" };
@@ -321,11 +418,67 @@ export function createHandlers(
         const mismatch = combined.match(/authorized as ([^,\s]+), expected ([^\s]+)/i);
         const message = mismatch
           ? `The signed-in account does not match the requested account: the browser signed in as ${mismatch[1]}, but ${mismatch[2]} was requested. Authorize with the same account and try again.`
-          : combined.trim().slice(0, 1500) || "Sign-in completed.";
+          : (describeGogFailure(combined) ?? combined.trim().slice(0, 1500) ?? "Sign-in completed.");
         return {
           email,
           authorized: authorized && !mismatch,
           message,
+        };
+      },
+
+      async "set-credentials"(
+        input: FeatureInput<typeof contract, "set-credentials">,
+      ): Promise<{ stored: boolean; clientId: string; message: string }> {
+        const check = parseClientSecret(input.clientSecretJson);
+        if (!check.ok) return { stored: false, clientId: "", message: check.error };
+
+        // gog reads the credential from stdin with `-`, so the operator never
+        // has to copy the downloaded file onto the Gateway host.
+        const result = await runGog(["auth", "credentials", "set", "-"], deps, input.clientSecretJson);
+        const combined = `${result.stdout}\n${result.stderr}`.trim();
+        if (result.failed) {
+          return {
+            stored: false,
+            clientId: check.clientId,
+            message: describeGogFailure(combined) ?? combined.slice(0, 1500) ?? "gog could not store the credential.",
+          };
+        }
+        return {
+          stored: true,
+          clientId: check.clientId,
+          message: "OAuth client stored. Next: connect your Google account.",
+        };
+      },
+
+      async "register-mcp"(): Promise<{ registered: boolean; serverName: string; message: string }> {
+        const serverName = "gog-gmail";
+        const gogBin = await resolveGogBin(deps);
+        // `--no-probe` is required: the probe is offline-only and this runs while
+        // the Gateway is up. `add` still writes the server definition.
+        const result = await runOpenClaw(
+          [
+            "mcp", "add", serverName,
+            "--command", gogBin,
+            "--arg", "mcp",
+            "--arg", "--allow-tool",
+            "--arg", "gmail.*",
+            "--arg", "--gmail-no-send",
+            "--no-probe",
+          ],
+          deps,
+        );
+        const combined = `${result.stdout}\n${result.stderr}`.trim();
+        if (result.failed) {
+          return {
+            registered: false,
+            serverName,
+            message: combined.slice(0, 1500) || "openclaw mcp add failed.",
+          };
+        }
+        return {
+          registered: true,
+          serverName,
+          message: `Registered as the "${serverName}" MCP server. The Gmail tools are ready to use.`,
         };
       },
 

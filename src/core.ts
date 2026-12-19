@@ -37,6 +37,110 @@ function safeParse(text: string): Record<string, unknown> | undefined {
   }
 }
 
+/**
+ * Validate pasted `client_secret.json` content before handing it to gog.
+ *
+ * gog accepts the downloaded shape (`{"installed": {...}}` or `{"web": {...}}`)
+ * and also the flattened shape it writes back after storing. Anything else it
+ * rejects with `invalid credentials.json (expected installed/web client_id and
+ * client_secret)`, which is not actionable for someone pasting a file.
+ */
+export function parseClientSecret(
+  text: string,
+): { ok: true; clientId: string } | { ok: false; error: string } {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return { ok: false, error: "Paste the contents of client_secret.json first." };
+  }
+
+  const parsed = safeParse(trimmed);
+  if (!parsed) {
+    return {
+      ok: false,
+      error:
+        "That is not valid JSON. Open the downloaded client_secret.json in a text editor and copy the whole file, including the surrounding { } braces.",
+    };
+  }
+
+  // gog reads installed/web, and writes back a flattened client_id/client_secret.
+  const container = asRecord(parsed.installed) ?? asRecord(parsed.web) ?? parsed;
+  const clientId = container.client_id;
+  const clientSecret = container.client_secret;
+
+  if (typeof clientId !== "string" || !clientId.trim()) {
+    return {
+      ok: false,
+      error:
+        'No client_id found. Make sure you downloaded an OAuth client of type "Desktop app" — the JSON should contain an "installed" section with client_id and client_secret.',
+    };
+  }
+  if (typeof clientSecret !== "string" || !clientSecret.trim()) {
+    return {
+      ok: false,
+      error:
+        'No client_secret found. Make sure you copied the complete file — the "client_secret" value is a long string, not the shorter client_id.',
+    };
+  }
+
+  return { ok: true, clientId: clientId.trim() };
+}
+
+/**
+ * Translate gog's raw failure text into something the operator can act on.
+ *
+ * Returns null when the text is not one of the known failures, so callers can
+ * fall back to showing gog's own output rather than swallowing an unknown error.
+ */
+export function describeGogFailure(text: string): string | null {
+  const combined = text ?? "";
+
+  if (/keyring connection timed out|D-Bus SecretService|secret service/i.test(combined)) {
+    return (
+      "gog could not reach the system keyring to store the credential. " +
+      "Set GOG_KEYRING_BACKEND=file and GOG_KEYRING_PASSWORD=<a password of your choice> in your shell profile (~/.profile), then reload this page and try again."
+    );
+  }
+
+  if (/keyring.*(is locked|locked)/i.test(combined)) {
+    return "The system keyring is locked. Unlock it (or sign in to the desktop session) and try again.";
+  }
+
+  if (/no oauth client credentials stored|no credentials stored|not configured/i.test(combined)) {
+    return "No OAuth client is stored yet. Complete the earlier step first.";
+  }
+
+  if (/secret not found in keyring|refresh token missing/i.test(combined)) {
+    return "That account has no stored token yet. Run the connect step for it first.";
+  }
+
+  if (/manual auth state missing/i.test(combined)) {
+    return "This sign-in link is no longer valid. Click Connect again to get a fresh one.";
+  }
+
+  if (/missing state in redirect url/i.test(combined)) {
+    return (
+      "That URL is missing the state parameter. Copy the complete URL from the browser address bar — " +
+      "it should contain both ?code=... and &state=..."
+    );
+  }
+
+  if (/no code found in url/i.test(combined)) {
+    return (
+      "That URL has no authorization code. If Google showed an error page, the usual cause is that the account " +
+      "is not listed under Test users on the OAuth consent screen — add it there, then try again."
+    );
+  }
+
+  if (/access_denied/i.test(combined)) {
+    return (
+      "Google refused the request (access_denied). If the app is still in Testing, add your account to " +
+      "Test users under APIs & Services → OAuth consent screen, then try again."
+    );
+  }
+
+  return null;
+}
+
 export function requireEmail(value: unknown): string {
   const email = typeof value === "string" ? value.trim() : "";
   if (!email || !email.includes("@")) throw new Error("A valid Google account email is required.");
@@ -172,8 +276,12 @@ export function parseServices(stdout: string): string[] {
 /**
  * `gog auth setup` prints tab-separated `key<TAB>value` lines. Turn them into
  * a numbered checklist, and add the Cloud Console detail the CLI leaves out.
+ *
+ * The account address is no longer interpolated: connecting now happens in this
+ * panel rather than through `gog auth add`, so the checklist must not tell the
+ * operator to run a command they no longer need.
  */
-export function formatSetupGuide(raw: string, email: string): string {
+export function formatSetupGuide(raw: string, _email?: string): string {
   const steps: string[] = [];
   const facts: string[] = [];
 
@@ -193,14 +301,13 @@ export function formatSetupGuide(raw: string, email: string): string {
 
   const checklist = [
     "Create or select a project in Google Cloud Console",
-    "APIs & Services → Library → enable the Gmail API (and any other API you need)",
+    "APIs & Services → Library → enable the Gmail API",
     "APIs & Services → OAuth consent screen → External → fill in the app name and your email",
     "Add your Google account to Test users (otherwise the app is rejected while in Testing)",
     "Credentials → Create Credentials → OAuth client ID → Application type: Desktop app",
-    "Download client_secret.json and copy it to this machine",
-    "Run: gog auth credentials set /path/to/client_secret.json",
-    `Run: gog auth add ${email} --services gmail`,
-    "Come back to this page, enter the email address, and click Connect",
+    "Download client_secret.json",
+    "Open that file in a text editor, copy its whole contents, and paste them into this page",
+    "Enter your email address above and click Connect, then paste the callback URL back",
   ];
 
   const parts: string[] = [];

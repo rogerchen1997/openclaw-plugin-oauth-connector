@@ -101,6 +101,35 @@ export const contract = defineFeatureContract({
         message: Type.String({ maxLength: 2000 }),
       }),
     },
+    /** Write: store an OAuth client from pasted client_secret.json contents. */
+    "set-credentials": {
+      kind: "action",
+      description: "Store an OAuth client from the pasted contents of client_secret.json.",
+      input: Type.Object(
+        { clientSecretJson: Type.String({ minLength: 2, maxLength: 65536 }) },
+        { additionalProperties: false },
+      ),
+      output: Type.Object({
+        stored: Type.Boolean(),
+        /** Client id of the stored credential. Never the secret itself. */
+        clientId: Type.String({ maxLength: 320 }),
+        /** Actionable message; the translated reason when it failed. */
+        message: Type.String({ maxLength: 2000 }),
+      }),
+    },
+    /** Write: register the gog Gmail tools as an OpenClaw MCP server. */
+    "register-mcp": {
+      kind: "action",
+      description: "Register the gog Gmail tools as an OpenClaw MCP server.",
+      input: Type.Object({}, { additionalProperties: false }),
+      output: Type.Object({
+        registered: Type.Boolean(),
+        /** Server name used, e.g. "gog-gmail". */
+        serverName: Type.String({ maxLength: 64 }),
+        /** Actionable message; the translated reason when it failed. */
+        message: Type.String({ maxLength: 2000 }),
+      }),
+    },
     /** Write: remove the stored refresh token for one account. */
     disconnect: {
       kind: "action",

@@ -9,6 +9,8 @@ import {
   parseAccountDetails,
   parseServices,
   formatSetupGuide,
+  parseClientSecret,
+  describeGogFailure,
 } from "../src/core.ts";
 
 describe("parseExportLines", () => {
@@ -220,6 +222,68 @@ describe("parseServices", () => {
   });
 });
 
+describe("parseClientSecret", () => {
+  test("accepts the downloaded installed shape", () => {
+    const out = parseClientSecret(
+      JSON.stringify({ installed: { client_id: "abc.apps.googleusercontent.com", client_secret: "S3cr3t", redirect_uris: ["http://localhost"] } }),
+    );
+    assert.ok(out.ok);
+    if (out.ok) assert.equal(out.clientId, "abc.apps.googleusercontent.com");
+  });
+
+  test("accepts the web shape", () => {
+    const out = parseClientSecret(JSON.stringify({ web: { client_id: "x", client_secret: "y" } }));
+    assert.ok(out.ok);
+  });
+
+  test("accepts the flattened shape gog writes back", () => {
+    const out = parseClientSecret(JSON.stringify({ client_id: "x", client_secret: "y" }));
+    assert.ok(out.ok);
+  });
+
+  test("rejects empty input with an actionable message", () => {
+    const out = parseClientSecret("  ");
+    assert.ok(!out.ok);
+    if (!out.ok) assert.match(out.error, /Paste the contents/);
+  });
+
+  test("rejects invalid JSON without mentioning a token prefix", () => {
+    const out = parseClientSecret("not json");
+    assert.ok(!out.ok);
+    if (!out.ok) assert.match(out.error, /not valid JSON/);
+  });
+
+  test("rejects a JSON blob missing client_secret", () => {
+    const out = parseClientSecret(JSON.stringify({ installed: { client_id: "x" } }));
+    assert.ok(!out.ok);
+    if (!out.ok) assert.match(out.error, /No client_secret found/);
+  });
+});
+
+describe("describeGogFailure", () => {
+  test("translates the keyring timeout into a shell-profile hint", () => {
+    const msg = describeGogFailure("keyring connection timed out after 10s (D-Bus SecretService may be unresponsive)");
+    assert.ok(msg, "expected a translation");
+    assert.match(msg!, /GOG_KEYRING_BACKEND/);
+  });
+
+  test("translates access_denied into a Test users hint", () => {
+    const msg = describeGogFailure("error=access_denied");
+    assert.ok(msg);
+    assert.match(msg!, /Test users/);
+  });
+
+  test("translates a missing code into a copy-the-full-url hint", () => {
+    const msg = describeGogFailure("no code found in URL");
+    assert.ok(msg);
+    assert.match(msg!, /Test users|authorization code/);
+  });
+
+  test("returns null for an unrecognized message", () => {
+    assert.equal(describeGogFailure("something entirely new"), null);
+  });
+});
+
 describe("formatSetupGuide", () => {
   const raw = [
     "status\tguided",
@@ -246,9 +310,10 @@ describe("formatSetupGuide", () => {
     assert.match(guide, /Desktop app/);
   });
 
-  test("embeds the account address in the checklist", () => {
+  test("tells the operator to paste the client secret into the page, not run gog", () => {
     const guide = formatSetupGuide(raw, "user@example.com");
-    assert.match(guide, /gog auth add user@example\.com/);
+    assert.match(guide, /paste them into this page/i);
+    assert.ok(!/gog auth add/.test(guide), "the guide must not tell the operator to run gog auth add anymore");
   });
 
   test("handles empty input without throwing", () => {

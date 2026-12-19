@@ -7,14 +7,18 @@ server.
 
 ## Features
 
-- Shows whether the OAuth client credentials are configured, which accounts are
-  authorized, and which services and scopes each token covers
+- A five-step checklist in the Control UI: CLI available → OAuth client stored →
+  account authorized → Gmail access granted → MCP server registered. Each step
+  shows what is done and what is left.
+- Paste the contents of `client_secret.json` straight into the page — nothing
+  needs to be copied onto the machine running OpenClaw and no terminal command
+  has to be typed.
 - Generates the Google authorization link in one click (it never appears in the
   model conversation)
 - Finishes the sign-in by pasting the browser callback URL — **no public
   hostname required**
+- One-click registration of the Gmail tools as an OpenClaw MCP server
 - Disconnect an account (removes the locally stored refresh token)
-- Shows the exact command to run when something is missing
 - Uses the Gmail logo for the sidebar entry and side-panel tab — see
   [NOTICE](NOTICE) for the trademark attribution
 
@@ -35,12 +39,16 @@ openclaw plugins install @rogerchen1997/oauth-connector --accept-capabilities
 
 ## First run
 
+Work down the checklist on the Gmail Connection page:
+
 1. Create a project in Google Cloud Console and enable the Gmail API
 2. Configure the OAuth consent screen (External + add your account to Test users)
 3. Create a **Desktop app** OAuth client and download `client_secret.json`
-4. Run `gog auth credentials set /path/to/client_secret.json`
-5. Open the Gmail Connection panel, enter the email address, click **Connect**,
-   approve in the browser, then paste the callback URL back
+4. Open `client_secret.json` in a text editor and paste its whole contents into
+   the page, then click **Store OAuth client**
+5. Enter your Google account email and click **Connect**, approve in the browser,
+   then paste the callback URL back
+6. Click **Register Gmail tools** so the Gmail tools show up as an MCP server
 
 ## Why the callback URL has to be pasted back
 
@@ -56,18 +64,21 @@ whole URL; do not retype it.
 
 ## Use as an MCP server
 
+Click **Register Gmail tools** on the page — that runs the equivalent of:
+
 ```bash
-openclaw mcp set gog-gmail '{
-  "command": "gog",
-  "args": ["mcp", "--allow-tool", "gmail.*", "--gmail-no-send"]
-}'
+openclaw mcp add gog-gmail \
+  --command gog \
+  --arg mcp --arg --allow-tool --arg 'gmail.*' --arg --gmail-no-send \
+  --no-probe
 ```
 
 This exposes six tools: `gmail_search`, `gmail_get_message`,
 `gmail_get_thread`, `gmail_get_draft`, `gmail_list_drafts`, `gmail_list_labels`.
+Sending mail stays blocked (`--gmail-no-send`).
 
-The panel surfaces this status directly and tells you the exact command to run
-when the server is not registered yet.
+The same definition can be written by hand with `openclaw mcp set gog-gmail '{...}'`
+if you prefer to manage config yourself.
 
 ## Credential backend
 
@@ -90,6 +101,9 @@ variables in your shell profile.
   conversation
 - This plugin **holds no tokens**; it only calls the `gog` CLI and renders the
   result
+- A pasted `client_secret.json` is piped straight to `gog auth credentials set -`
+  over stdin. The plugin does not write it to disk, log it, or echo it back —
+  only the non-secret `client_id` is returned
 
 ## Development
 

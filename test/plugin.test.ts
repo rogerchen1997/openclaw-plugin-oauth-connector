@@ -15,17 +15,22 @@ function makeDeps(options: {
   homeFiles?: Record<string, string>;
   env?: Record<string, string>;
   whichPath?: string;
+  openclawPath?: string;
   existingPaths?: string[];
-}): PluginDeps & { calls: Array<{ file: string; args: string[]; env?: NodeJS.ProcessEnv }> } {
-  const calls: Array<{ file: string; args: string[]; env?: NodeJS.ProcessEnv }> = [];
+}): PluginDeps & {
+  calls: Array<{ file: string; args: string[]; env?: NodeJS.ProcessEnv; input?: string }>;
+} {
+  const calls: Array<{ file: string; args: string[]; env?: NodeJS.ProcessEnv; input?: string }> = [];
   const outputs = options.gogOutputs ?? {};
 
   const deps: PluginDeps & { calls: typeof calls } = {
     calls,
     exec: async (file, args, opts) => {
-      calls.push({ file, args, env: opts.env });
+      calls.push({ file, args, env: opts.env, input: opts.input });
       if (file === "which") {
-        if (options.whichPath) return { stdout: options.whichPath, stderr: "" };
+        const target = args[0];
+        if (target === "gog" && options.whichPath) return { stdout: options.whichPath, stderr: "" };
+        if (target === "openclaw" && options.openclawPath) return { stdout: options.openclawPath, stderr: "" };
         throw new Error("which: not found");
       }
       const key = args.join(" ");
@@ -426,6 +431,76 @@ describe("createHandlers", () => {
     const handlers = createHandlers(api, deps);
     const guide = await handlers["setup-guide"]({ email: "a@b.com" });
     assert.match(guide.guide, /Create a Google Cloud project/);
-    assert.match(guide.guide, /a@b\.com/);
+    assert.match(guide.guide, /paste them into this page/i);
+  });
+
+  test("set-credentials pipes the pasted JSON to gog via stdin", async () => {
+    const deps = makeDeps({
+      whichPath: "/usr/local/bin/gog",
+      gogOutputs: { "credentials set": { stdout: "stored\n" } },
+    });
+    const handlers = createHandlers(api, deps);
+    const json = JSON.stringify({ installed: { client_id: "abc.apps.googleusercontent.com", client_secret: "S3cr3t" } });
+    const result = await handlers["set-credentials"]({ clientSecretJson: json });
+    assert.equal(result.stored, true);
+    assert.equal(result.clientId, "abc.apps.googleusercontent.com");
+
+    const call = deps.calls.find((c) => c.args.join(" ").includes("credentials set"));
+    assert.ok(call, "gog auth credentials set must have run");
+    assert.equal(call!.input, json, "the JSON must be piped to stdin, not written to disk");
+    assert.ok(call!.args.includes("-"), "gog must read the credential from stdin");
+  });
+
+  test("set-credentials rejects an invalid JSON before touching gog", async () => {
+    const deps = makeDeps({ whichPath: "/usr/local/bin/gog" });
+    const handlers = createHandlers(api, deps);
+    const result = await handlers["set-credentials"]({ clientSecretJson: "not json" });
+    assert.equal(result.stored, false);
+    assert.match(result.message, /not valid JSON/);
+    assert.equal(deps.calls.filter((c) => c.args.join(" ").includes("credentials set")).length, 0);
+  });
+
+  test("set-credentials surfaces a translated keyring failure", async () => {
+    const deps = makeDeps({
+      whichPath: "/usr/local/bin/gog",
+      gogOutputs: {
+        "credentials set": { stderr: "keyring connection timed out after 10s", fail: true },
+      },
+    });
+    const handlers = createHandlers(api, deps);
+    const json = JSON.stringify({ installed: { client_id: "x", client_secret: "y" } });
+    const result = await handlers["set-credentials"]({ clientSecretJson: json });
+    assert.equal(result.stored, false);
+    assert.match(result.message, /GOG_KEYRING_BACKEND/);
+  });
+
+  test("register-mcp adds the gog-gmail server with --no-probe", async () => {
+    const deps = makeDeps({ whichPath: "/usr/local/bin/gog", openclawPath: "/usr/local/bin/openclaw" });
+    const handlers = createHandlers(api, deps);
+    const result = await handlers["register-mcp"]();
+    assert.equal(result.registered, true);
+    assert.equal(result.serverName, "gog-gmail");
+
+    const call = deps.calls.find((c) => c.file === "/usr/local/bin/openclaw");
+    assert.ok(call, "openclaw must have been called");
+    assert.ok(call!.args.includes("add") && call!.args.includes("gog-gmail"));
+    assert.ok(call!.args.includes("--gmail-no-send"), "sending mail must stay blocked");
+    assert.ok(call!.args.includes("--no-probe"), "probe is offline-only while the Gateway runs");
+  });
+
+  test("register-mcp reports the failure instead of pretending to be registered", async () => {
+    const deps = makeDeps({ whichPath: "/usr/local/bin/gog", openclawPath: "/usr/local/bin/openclaw" });
+    // Make the openclaw exec itself fail.
+    const original = deps.exec;
+    deps.exec = async (file, args, opts) => {
+      if (file === "/usr/local/bin/openclaw") {
+        throw Object.assign(new Error("boom"), { stdout: "", stderr: "refused" });
+      }
+      return original(file, args, opts);
+    };
+    const handlers = createHandlers(api, deps);
+    const result = await handlers["register-mcp"]();
+    assert.equal(result.registered, false);
+    assert.match(result.message, /refused/);
   });
 });

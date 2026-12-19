@@ -117,14 +117,18 @@ async function mountPage(status: FakeStatus): Promise<{
 }
 
 describe("Control UI page", () => {
-  test("renders English headings and labels", async () => {
+  test("renders English headings, checklist and labels", async () => {
     const page = await mountPage(baseStatus);
     const text = page.text();
     page.dispose();
 
     assert.match(text, /Gmail Connection/);
     assert.match(text, /Connect/);
-    assert.match(text, /Need an OAuth client/);
+    // The wizard checklist shows every step, not a single blob of status.
+    assert.match(text, /Google Workspace CLI available/);
+    assert.match(text, /OAuth client stored/);
+    assert.match(text, /Google account authorized/);
+    assert.match(text, /Registered as an MCP server/);
     assert.ok(!CJK.test(text), "the page must not contain CJK text");
   });
 
@@ -170,7 +174,7 @@ describe("Control UI page", () => {
     assert.match(text, /gog command was not found/);
   });
 
-  test("reports a missing client instead of pretending to be connected", async () => {
+  test("shows the paste box and guide when no client is stored", async () => {
     const page = await mountPage({
       ...baseStatus,
       clientConfigured: false,
@@ -178,7 +182,23 @@ describe("Control UI page", () => {
     });
     const text = page.text();
     page.dispose();
-    assert.match(text, /Missing client/);
-    assert.match(text, /gog auth credentials set/);
+
+    assert.match(text, /Create a Desktop app OAuth client/);
+    assert.match(text, /Store an OAuth client/);
+    assert.match(text, /How do I get a client_secret\.json/);
+  });
+
+  test("hides the credential paste box once a client is stored", async () => {
+    const page = await mountPage({ ...baseStatus, clientConfigured: true });
+
+    // The <details> element is marked hidden when a client is already stored.
+    const details = page.container.querySelectorAll("details");
+    const credential = Array.from(details).find((d) =>
+      (d.querySelector("summary")?.textContent ?? "").includes("Store an OAuth client"),
+    );
+    assert.ok(credential, "the credential panel should exist");
+    assert.ok(credential.hidden, "the credential panel should be hidden when configured");
+
+    page.dispose();
   });
 });
